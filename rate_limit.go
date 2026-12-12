@@ -34,9 +34,9 @@ type rateLimitRule struct {
 // rateLimitRules derives rules in the same order as the rateLimiters fields.
 func (o Options) rateLimitRules() [4]rateLimitRule {
 	return [4]rateLimitRule{
-		{"auth/ip", rl.Policy{Algorithm: rl.FixedWindow, Limit: int64(o.IPAttempts), Period: time.Minute}},
-		{"auth/identifier", rl.Policy{Algorithm: rl.FixedWindow, Limit: int64(o.IdentifierAttempts), Period: time.Minute}},
-		{"auth/mfa-enroll", rl.Policy{Algorithm: rl.FixedWindow, Limit: int64(o.ChallengeAttempts), Period: time.Minute}},
+		{"auth/ip", o.IPRateLimit},
+		{"auth/identifier", o.IdentifierRateLimit},
+		{"auth/mfa-enroll", o.MFAEnrollmentRateLimit},
 		{"auth/resend", rl.Policy{Algorithm: rl.SlidingWindow, Limit: 1, Period: o.ResendCooldown}},
 	}
 }

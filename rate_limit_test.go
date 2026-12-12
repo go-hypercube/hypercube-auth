@@ -139,7 +139,7 @@ func (h rateCountingHasher) Verify(ctx context.Context, password, hash string) (
 
 // TestRateLimitHTTPResponse preserves structured rejection responses through the plugin.
 func TestRateLimitHTTPResponse(t *testing.T) {
-	f := newFixture(t, func(o *Options) { o.IdentifierAttempts = 1 })
+	f := newFixture(t, func(o *Options) { o.IdentifierRateLimit.Limit = 1 })
 	server, client, _ := authSite(t, f, nil)
 	input := map[string]string{"value": "missing@example.com", "password": "wrong"}
 	status, _, _ := httpJSON(t, client, http.MethodPost, server.URL+"/api/auth/login", input, "")
@@ -205,7 +205,7 @@ func TestLoginRateBudgets(t *testing.T) {
 	for _, rule := range []string{"IP", "identifier"} {
 		t.Run(rule, func(t *testing.T) {
 			f := newFixture(t, func(o *Options) {
-				o.IPAttempts, o.IdentifierAttempts = 2, 2
+				o.IPRateLimit.Limit, o.IdentifierRateLimit.Limit = 2, 2
 			})
 			f.clock.Advance(59 * time.Second)
 			login := func(i int, independent bool) error {
@@ -305,7 +305,7 @@ func (s replayingRateStore) Transact(ctx context.Context, fn func(Repository) er
 
 // TestAuthTransactionReplayConsumesRateOnce prevents retries from spending a second budget unit.
 func TestAuthTransactionReplayConsumesRateOnce(t *testing.T) {
-	f := newFixture(t, func(o *Options) { o.IdentifierAttempts = 1 })
+	f := newFixture(t, func(o *Options) { o.IdentifierRateLimit.Limit = 1 })
 	service, err := NewService(f.s.options, replayingRateStore{f.store})
 	require.NoError(t, err)
 	_, err = service.Login(f.ctx, Email, "replay@example.com", "wrong", LoginOptions{Guard: BearerGuard, IP: "one"})
@@ -316,7 +316,7 @@ func TestAuthTransactionReplayConsumesRateOnce(t *testing.T) {
 
 // TestAuthStorageFailureRetainsRateAdmission keeps quota spent after auth writes roll back.
 func TestAuthStorageFailureRetainsRateAdmission(t *testing.T) {
-	f := newFixture(t, func(o *Options) { o.IdentifierAttempts = 2 })
+	f := newFixture(t, func(o *Options) { o.IdentifierRateLimit.Limit = 2 })
 	f.register(t, "storage@example.com", SessionGuard)
 	broken, err := NewService(f.s.options, failingTokenStore{f.store})
 	require.NoError(t, err)
@@ -404,7 +404,7 @@ func TestRateBackendErrorIsNotRetried(t *testing.T) {
 
 // TestIPBudgetRetainedAfterIdentityRejection prevents partial admissions being refunded.
 func TestIPBudgetRetainedAfterIdentityRejection(t *testing.T) {
-	f := newFixture(t, func(o *Options) { o.IPAttempts, o.IdentifierAttempts = 2, 1 })
+	f := newFixture(t, func(o *Options) { o.IPRateLimit.Limit, o.IdentifierRateLimit.Limit = 2, 1 })
 	_, err := f.s.Login(f.ctx, Email, "one@example.com", "bad", LoginOptions{Guard: BearerGuard, IP: "one"})
 	require.ErrorIs(t, err, ErrInvalidCredentials)
 	_, err = f.s.Login(f.ctx, Email, "one@example.com", "bad", LoginOptions{Guard: BearerGuard, IP: "one"})
@@ -418,7 +418,7 @@ func TestIPBudgetRetainedAfterIdentityRejection(t *testing.T) {
 // TestMFAEnrollmentRateSharedAcrossServices limits repeated enrollment proof attempts per account.
 func TestMFAEnrollmentRateSharedAcrossServices(t *testing.T) {
 	f := newFixture(t, func(o *Options) {
-		o.MFA, o.ChallengeAttempts = MFAOptional, 2
+		o.MFA, o.MFAEnrollmentRateLimit.Limit = MFAOptional, 2
 	})
 	initial := f.register(t, "enroll@example.com", SessionGuard)
 	_, err := f.s.BeginMFAEnrollment(f.ctx, initial.Principal, "")
@@ -438,7 +438,7 @@ func TestMFAEnrollmentRateSharedAcrossServices(t *testing.T) {
 
 // TestPasswordConfirmationWithoutPasswordIsRateLimited bounds attempts on external-only accounts.
 func TestPasswordConfirmationWithoutPasswordIsRateLimited(t *testing.T) {
-	f := newFixture(t, func(o *Options) { o.IdentifierAttempts = 2 })
+	f := newFixture(t, func(o *Options) { o.IdentifierRateLimit.Limit = 2 })
 	initial := f.register(t, "external@example.com", SessionGuard)
 	require.NoError(t, f.store.Transact(f.ctx, func(r Repository) error {
 		return r.SaveExternal(ExternalAccount{
@@ -460,7 +460,7 @@ func TestPasswordConfirmationWithoutPasswordIsRateLimited(t *testing.T) {
 func TestRateLimiterConstruction(t *testing.T) {
 	f := newFixture(t, nil)
 	options := f.s.options
-	options.IPAttempts, options.IdentifierAttempts, options.ChallengeAttempts = 11, 3, 7
+	options.IPRateLimit.Limit, options.IdentifierRateLimit.Limit, options.MFAEnrollmentRateLimit.Limit = 11, 3, 7
 	options.ResendCooldown = 90 * time.Second
 	policies := make(map[string]rl.Policy)
 	factory := memoryRateLimiterFactory(f.clock.Now)
@@ -528,9 +528,9 @@ func TestRateLimiterConstructionFailures(t *testing.T) {
 		})
 	}
 	for _, configure := range []func(*Options){
-		func(o *Options) { o.IPAttempts = 1_000_000_001 },
-		func(o *Options) { o.IdentifierAttempts = 1_000_000_001 },
-		func(o *Options) { o.ChallengeAttempts = 1_000_000_001 },
+		func(o *Options) { o.IPRateLimit.Limit = 1_000_000_001 },
+		func(o *Options) { o.IdentifierRateLimit.Limit = 1_000_000_001 },
+		func(o *Options) { o.MFAEnrollmentRateLimit.Limit = 1_000_000_001 },
 		func(o *Options) { o.ResendCooldown = 24*time.Hour + time.Microsecond },
 		func(o *Options) { o.ResendCooldown = time.Nanosecond },
 	} {

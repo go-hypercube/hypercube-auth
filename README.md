@@ -124,7 +124,10 @@ method, and authentication/MFA timestamps.
 | `AUTH_CHALLENGE_LIFETIME` | 10m |
 | `AUTH_RECENT_LIFETIME` | 5m |
 | `AUTH_CHALLENGE_ATTEMPTS` | 5 unsuccessful attempts |
-| `AUTH_IDENTIFIER_ATTEMPTS` / `AUTH_IP_ATTEMPTS` | 5 / 30 per minute |
+| `AUTH_IDENTIFIER_RATE_LIMIT` / `AUTH_IP_RATE_LIMIT` | 5 / 30 |
+| `AUTH_MFA_ENROLL_RATE_LIMIT` | 5 |
+| `AUTH_IP_RATE_ALGORITHM`, `AUTH_IDENTIFIER_RATE_ALGORITHM`, `AUTH_MFA_ENROLL_RATE_ALGORITHM` | `fixed_window` |
+| `AUTH_IP_RATE_PERIOD`, `AUTH_IDENTIFIER_RATE_PERIOD`, `AUTH_MFA_ENROLL_RATE_PERIOD` | 1m |
 | `AUTH_RESEND_COOLDOWN` | 1m |
 | `AUTH_HASH_CONCURRENCY` | 4 per process |
 | `AUTH_DELIVERY_TIMEOUT` | 10s |
@@ -160,12 +163,53 @@ to an application-defined support process.
 Auth constructs each rule once per service and calls the returned
 `ratelimiter.Limiter` with cost one:
 
-| Namespace | Policy |
+| Namespace | Option | Default policy |
+| --- | --- | --- |
+| `auth/ip` | `IPRateLimit` | Fixed window: 30 per minute |
+| `auth/identifier` | `IdentifierRateLimit` | Fixed window: 5 per minute |
+| `auth/mfa-enroll` | `MFAEnrollmentRateLimit` | Fixed window: 5 per minute, per account |
+| `auth/resend` | `ResendCooldown` | Sliding window: one send per minute |
+
+The first three options are core `ratelimiter.Policy` values. Start from
+`DefaultOptions()` and set each rule's algorithm, limit, period, and optional
+burst independently. For example:
+
+```go
+options := auth.DefaultOptions()
+options.IPRateLimit = ratelimiter.Policy{
+    Algorithm: ratelimiter.TokenBucket,
+    Limit: 30,
+    Period: 2 * time.Minute,
+    Burst: 10,
+}
+options.IdentifierRateLimit = ratelimiter.Policy{
+    Algorithm: ratelimiter.SlidingWindow,
+    Limit: 5,
+    Period: 5 * time.Minute,
+}
+```
+
+`OptionsFromConfig` supports these policy prefixes:
+
+| Option | Environment prefix |
 | --- | --- |
-| `auth/ip` | `IPAttempts` per epoch-aligned minute |
-| `auth/identifier` | `IdentifierAttempts` per epoch-aligned minute |
-| `auth/mfa-enroll` | `ChallengeAttempts` per epoch-aligned minute, per account |
-| `auth/resend` | One send per `ResendCooldown`, measured from the last admitted send |
+| `IPRateLimit` | `AUTH_IP_RATE` |
+| `IdentifierRateLimit` | `AUTH_IDENTIFIER_RATE` |
+| `MFAEnrollmentRateLimit` | `AUTH_MFA_ENROLL_RATE` |
+
+Each prefix accepts `_ALGORITHM`, `_LIMIT`, `_PERIOD`, and `_BURST`, for example
+`AUTH_IP_RATE_ALGORITHM=token_bucket` and `AUTH_IP_RATE_PERIOD=2m`. Omitted fields
+retain their defaults. Supported algorithms are `fixed_window`, `sliding_window`,
+`sliding_window_counter`, `token_bucket`, and `gcra`. For token bucket and GCRA,
+zero burst defaults to the policy limit; window algorithms require zero burst.
+Invalid policies fail configuration or service/plugin construction before the
+factory is called. Factories receive normalized core policies.
+
+These policy options replace the count-only `IPAttempts` and `IdentifierAttempts`
+fields and the former `AUTH_IP_ATTEMPTS` and `AUTH_IDENTIFIER_ATTEMPTS` settings.
+`ChallengeAttempts` / `AUTH_CHALLENGE_ATTEMPTS` now only bounds failed proofs per
+challenge; the account-wide MFA enrollment budget is configured independently.
+Resend limiting retains its sliding-window cooldown semantics.
 
 Registration, login, recovery, OAuth/native starts, and password confirmation
 share the appropriate IP and identity budgets. Identifier changes also share
@@ -188,8 +232,10 @@ Auth never retries admissions or refunds admitted quota after a later failure.
 The application owns driver migrations, connections, and periodic
 `DeleteExpired(ctx)` calls; `Service.Cleanup` prunes auth records only.
 The example runs an hourly limiter cleanup worker with bounded operations and
-cancels and joins it before closing the database. Rate counts must be between
-one and one billion; `ResendCooldown` must be whole microseconds from 1us to 24h.
+cancels and joins it before closing the database. Policy limits must be between
+one and one billion, and bursts must be zero or at most one billion. Periods and
+`ResendCooldown` must be whole microseconds from 1us to 24h; core policy validation
+also enforces algorithm-specific burst constraints.
 
 ## API routes
 

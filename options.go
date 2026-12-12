@@ -39,8 +39,16 @@ type Options struct {
 	SessionLifetime, RememberLifetime, AccessLifetime, RefreshLifetime time.Duration
 	// ChallengeLifetime bounds challenges; RecentLifetime bounds reauthentication; ResendCooldown throttles delivery; DeliveryTimeout bounds sender calls.
 	ChallengeLifetime, RecentLifetime, ResendCooldown, DeliveryTimeout time.Duration
-	// ChallengeAttempts and IdentifierAttempts bound proof attempts; IPAttempts bounds source requests; HashConcurrency limits expensive hashes.
-	ChallengeAttempts, IdentifierAttempts, IPAttempts, HashConcurrency int
+	// ChallengeAttempts bounds failed proofs per challenge, independently of rate policies.
+	ChallengeAttempts int
+	// HashConcurrency limits expensive password hashes per process.
+	HashConcurrency int
+	// IPRateLimit bounds source requests using a core rate limiter policy.
+	IPRateLimit ratelimiter.Policy
+	// IdentifierRateLimit bounds attempts for each login identity or account.
+	IdentifierRateLimit ratelimiter.Policy
+	// MFAEnrollmentRateLimit bounds enrollment confirmation attempts per account.
+	MFAEnrollmentRateLimit ratelimiter.Policy
 	// Keys contains base64-decoded, random 32-byte keys. Keep old keys while their
 	// encrypted records remain live. ActiveKey selects the key used for new data.
 	Keys map[string][]byte
@@ -87,8 +95,11 @@ func DefaultOptions() Options {
 		AccessLifetime: 15 * time.Minute, RefreshLifetime: 30 * 24 * time.Hour,
 		ChallengeLifetime: 10 * time.Minute, RecentLifetime: 5 * time.Minute,
 		ResendCooldown: time.Minute, DeliveryTimeout: 10 * time.Second,
-		ChallengeAttempts: 5, IdentifierAttempts: 5, IPAttempts: 30, HashConcurrency: 4,
-		Clock: time.Now, Providers: map[string]ExternalProvider{},
+		ChallengeAttempts: 5, HashConcurrency: 4,
+		IPRateLimit:            ratelimiter.Policy{Algorithm: ratelimiter.FixedWindow, Limit: 30, Period: time.Minute},
+		IdentifierRateLimit:    ratelimiter.Policy{Algorithm: ratelimiter.FixedWindow, Limit: 5, Period: time.Minute},
+		MFAEnrollmentRateLimit: ratelimiter.Policy{Algorithm: ratelimiter.FixedWindow, Limit: 5, Period: time.Minute},
+		Clock:                  time.Now, Providers: map[string]ExternalProvider{},
 		ClientIP: func(r *http.Request) string {
 			host, _, err := net.SplitHostPort(r.RemoteAddr)
 			if err != nil {
@@ -128,7 +139,7 @@ func (o Options) validate() error {
 			return fmt.Errorf("%w: lifetimes must be positive", ErrInvalidInput)
 		}
 	}
-	if o.AccessLifetime > o.RefreshLifetime || o.ChallengeAttempts < 1 || o.IdentifierAttempts < 1 || o.IPAttempts < 1 || o.HashConcurrency < 1 {
+	if o.AccessLifetime > o.RefreshLifetime || o.ChallengeAttempts < 1 || o.HashConcurrency < 1 {
 		return fmt.Errorf("%w: invalid limits", ErrInvalidInput)
 	}
 	if len(o.Keys[o.ActiveKey]) != 32 {
@@ -240,7 +251,7 @@ func OptionsFromConfig(c config.Config) (Options, error) {
 			*dst = d
 		}
 	}
-	for key, dst := range map[string]*int{"CHALLENGE_ATTEMPTS": &o.ChallengeAttempts, "IDENTIFIER_ATTEMPTS": &o.IdentifierAttempts, "IP_ATTEMPTS": &o.IPAttempts, "HASH_CONCURRENCY": &o.HashConcurrency} {
+	for key, dst := range map[string]*int{"CHALLENGE_ATTEMPTS": &o.ChallengeAttempts, "HASH_CONCURRENCY": &o.HashConcurrency} {
 		if v, ok := c.Lookup("AUTH_" + key); ok {
 			n, e := strconv.Atoi(v)
 			if e != nil {
@@ -248,6 +259,9 @@ func OptionsFromConfig(c config.Config) (Options, error) {
 			}
 			*dst = n
 		}
+	}
+	if err := o.readRateLimitConfig(c); err != nil {
+		return o, err
 	}
 	o.Keys = map[string][]byte{}
 	if v, ok := c.Lookup("AUTH_KEYS"); ok {
