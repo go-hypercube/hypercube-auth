@@ -59,12 +59,27 @@ func exerciseAuthSQLRateLimits(t *testing.T, store *SQLStore) {
 			}
 		}
 	})
+	exerciseAuthRateLimits(t, ctx, first, second)
+	for _, limiter := range instances {
+		_, err = limiter.DeleteExpired(ctx)
+		require.NoError(t, err)
+	}
+}
+
+// exerciseAuthRateLimits verifies auth flows and shared budgets across services.
+func exerciseAuthRateLimits(t *testing.T, ctx context.Context, first, second *Service) {
+	t.Helper()
 	value := uuid.NewString() + "@example.com"
 	token, err := first.BeginRegistration(ctx, Email, value, "one")
 	require.NoError(t, err)
-	message := <-first.delivery
+	var message Message
+	select {
+	case message = <-first.delivery:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
 	_, err = second.BeginPasswordReset(ctx, Email, value, "two")
-	require.ErrorIs(t, err, ErrRateLimited, "separate SQL limiter instances must share send budgets")
+	require.ErrorIs(t, err, ErrRateLimited, "separate limiter instances must share send budgets")
 	result, err := first.CompleteRegistration(ctx, token, message.Code, testPassword, LoginOptions{Guard: BearerGuard})
 	require.NoError(t, err)
 	_, err = second.Login(ctx, Email, value, testPassword, LoginOptions{Guard: SessionGuard, IP: "three"})
@@ -77,8 +92,4 @@ func exerciseAuthSQLRateLimits(t *testing.T, store *SQLStore) {
 	require.NoError(t, err)
 	_, err = second.ConfirmMFAEnrollment(ctx, result.Principal, "", "wrong")
 	require.ErrorIs(t, err, ErrInvalidChallenge)
-	for _, limiter := range instances {
-		_, err = limiter.DeleteExpired(ctx)
-		require.NoError(t, err)
-	}
 }

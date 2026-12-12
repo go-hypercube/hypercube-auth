@@ -17,6 +17,20 @@ jobs:
     runs-on: ubuntu-latest
 
     services:
+      redis:
+        image: redis:8.8
+        ports:
+          - 16379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      valkey:
+        image: valkey/valkey:9.2
+        ports:
+          - 16380:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 20
       postgres:
         image: postgres:18
         env:
@@ -57,6 +71,14 @@ jobs:
         with:
           repository: go-hypercube/hypercube-ratelimiter-sql
           path: hypercube-ratelimiter-sql
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-redis
+          path: hypercube-ratelimiter-redis
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-valkey
+          path: hypercube-ratelimiter-valkey
       - uses: actions/setup-go@v7
         with:
           go-version-file: "hypercube-auth/go.mod"
@@ -68,8 +90,22 @@ jobs:
 
       - name: Run tests with race
         env:
+          REDIS_ADDR: 127.0.0.1:16379
+          VALKEY_ADDR: 127.0.0.1:16380
           POSTGRES_DSN: postgres://hypercube:localtest@127.0.0.1:15432/hypercube_test?sslmode=disable
           MYSQL_DSN: hypercube:localtest@tcp(127.0.0.1:13306)/hypercube_test?parseTime=true&loc=UTC
+        run: go test -race -count=1 -timeout=5m -v ./...
+
+      - name: Run Redis rate limiter tests with race
+        working-directory: hypercube-ratelimiter-redis
+        env:
+          REDIS_ADDR: 127.0.0.1:16379
+        run: go test -race -count=1 -timeout=5m -v ./...
+
+      - name: Run Valkey rate limiter tests with race
+        working-directory: hypercube-ratelimiter-valkey
+        env:
+          VALKEY_ADDR: 127.0.0.1:16380
         run: go test -race -count=1 -timeout=5m -v ./...
 
   lint:
@@ -92,6 +128,14 @@ jobs:
         with:
           repository: go-hypercube/hypercube-ratelimiter-sql
           path: hypercube-ratelimiter-sql
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-redis
+          path: hypercube-ratelimiter-redis
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-valkey
+          path: hypercube-ratelimiter-valkey
       - uses: actions/setup-go@v7
         with:
           go-version-file: "hypercube-auth/go.mod"
