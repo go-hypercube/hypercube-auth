@@ -84,13 +84,9 @@ func TestSQLIntegration(t *testing.T) {
 			options.Hasher = fastHasher{}
 			options.Keys = map[string][]byte{"test": []byte(strings.Repeat("k", 32))}
 			options.ActiveKey = "test"
-			options.Sender = SenderFunc(func(_ context.Context, m Message) error { messages <- m; return nil })
+			options.Notifications = newTestNotifications(t, messages, clock.Now)
 			service, e := NewService(options, store)
 			must(t, e)
-			workersCtx, stop := context.WithCancel(context.Background())
-			workersDone := make(chan struct{})
-			go func() { defer close(workersDone); service.RunDelivery(workersCtx) }()
-			t.Cleanup(func() { stop(); <-workersDone })
 			f := &fixture{service, db, store, clock, messages, ctx}
 			initial := f.register(t, "database@example.com", BearerGuard)
 			p, e := service.AuthenticateToken(f.ctx, initial.Tokens.AccessToken)

@@ -99,7 +99,7 @@ func (s *Service) BeginOAuth(ctx context.Context, provider string, options OAuth
 			userID = options.LinkTo.UserID
 		}
 		var e error
-		state, e = s.challenge(r, "oauth", userID, "", payload)
+		state, _, e = s.challenge(r, "oauth", userID, "", payload)
 		return e
 	})
 	if e != nil {
@@ -266,7 +266,7 @@ func (s *Service) BeginNative(ctx context.Context, provider, clientID, ip string
 			userID = linkTo.UserID
 		}
 		var e error
-		token, e = s.challenge(r, "native", userID, "", nativePayload{provider, clientID, nonce, LoginOptions{Guard: BearerGuard, IP: ip}, linkTo})
+		token, _, e = s.challenge(r, "native", userID, "", nativePayload{provider, clientID, nonce, LoginOptions{Guard: BearerGuard, IP: ip}, linkTo})
 		return e
 	})
 	return NativeChallenge{token, nonce, digest(nonce)}, e

@@ -10,9 +10,10 @@ import (
 	"github.com/go-hypercube/go-hypercube/event"
 	"github.com/go-hypercube/go-hypercube/plugin"
 	"github.com/go-hypercube/go-hypercube/web"
+	notification "github.com/go-hypercube/hypercube-notification"
 )
 
-// Plugin registers auth services, routes, migrations, and owned delivery workers.
+// Plugin registers auth services, routes, migrations, and periodic cleanup.
 type Plugin struct {
 	// options holds the copied registration configuration.
 	options Options
@@ -49,7 +50,12 @@ func (p *Plugin) Name() string { return "auth" }
 func (p *Plugin) Version() string { return "v0.1.0" }
 
 // Dependencies declares required plugins; auth only depends on application services.
-func (p *Plugin) Dependencies() []plugin.DependencyDesc { return nil }
+func (p *Plugin) Dependencies() []plugin.DependencyDesc {
+	if p.options.deliveryRequired() && p.options.Notifications == nil {
+		return []plugin.DependencyDesc{{ID: "notification", Version: "v0.1.0"}}
+	}
+	return nil
+}
 
 // Register binds auth services and registers default SQL migrations and cleanup commands.
 func (p *Plugin) Register(ctx context.Context, a *plugin.App) (*plugin.Registration, error) {
@@ -71,6 +77,13 @@ func (p *Plugin) Register(ctx context.Context, a *plugin.App) (*plugin.Registrat
 		registration.Migrations = migrations
 	}
 	options := p.options
+	if options.deliveryRequired() && options.Notifications == nil {
+		queue, ok := plugin.TryResolve[*notification.Service](*a)
+		if !ok || queue == nil {
+			return nil, fmt.Errorf("%w: notification service binding required", ErrUnavailable)
+		}
+		options.Notifications = queue
+	}
 	options.Translator = a.Translator()
 	if options.Sessions == nil {
 		options.Sessions = a.Sessions()
@@ -95,7 +108,7 @@ func (p *Plugin) Register(ctx context.Context, a *plugin.App) (*plugin.Registrat
 	return registration, nil
 }
 
-// Boot starts delivery and periodic cleanup workers owned by the plugin.
+// Boot starts the periodic cleanup worker owned by the plugin.
 func (p *Plugin) Boot(ctx context.Context, a *plugin.App) error {
 	if e := ctx.Err(); e != nil {
 		return e
@@ -113,9 +126,6 @@ func (p *Plugin) Boot(ctx context.Context, a *plugin.App) error {
 	p.done = make(chan struct{})
 	go func() {
 		defer close(p.done)
-		deliveriesDone := make(chan struct{})
-		go func() { defer close(deliveriesDone); p.service.RunDelivery(workerCtx) }()
-		defer func() { cancel(); <-deliveriesDone }()
 		ticker := time.NewTicker(time.Hour)
 		defer ticker.Stop()
 		for {

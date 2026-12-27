@@ -18,7 +18,7 @@ import (
 	"github.com/go-hypercube/go-hypercube/web"
 	auth "github.com/go-hypercube/hypercube-auth"
 	memorycache "github.com/go-hypercube/hypercube-cache-memory"
-	memoryqueue "github.com/go-hypercube/hypercube-queue-memory"
+	sqlqueue "github.com/go-hypercube/hypercube-queue-sql"
 	sqllimit "github.com/go-hypercube/hypercube-ratelimiter-sql"
 	_ "github.com/mattn/go-sqlite3"
 )
@@ -50,7 +50,12 @@ func run() (runErr error) {
 	if e != nil {
 		return e
 	}
-	defer func() { runErr = errors.Join(runErr, db.Close()) }()
+	releaseResources := true
+	defer func() {
+		if releaseResources && !errors.Is(runErr, web.ErrHandlersRunning) {
+			runErr = errors.Join(runErr, db.Close())
+		}
+	}()
 	var limits []*sqllimit.Limiter
 	options.NewRateLimiter = func(namespace string, policy ratelimiter.Policy) (ratelimiter.Limiter, error) {
 		limiter, err := sqllimit.New(db, sqllimit.SQLite, policy, namespace)
@@ -60,19 +65,39 @@ func run() (runErr error) {
 		limits = append(limits, limiter)
 		return limiter, nil
 	}
+	notifications, protector, notificationQueues, e := notificationConfig(cfg, options)
+	if e != nil {
+		return e
+	}
+	queue, e := sqlqueue.New(db, sqlqueue.SQLite)
+	if e != nil {
+		return e
+	}
 	authPlugin, e := auth.New(options)
 	if e != nil {
 		return e
 	}
-	application, e := app.New(&app.Options{Config: cfg, Database: db, DatabaseDialect: database.SQLite, Cache: memorycache.New(), Queue: memoryqueue.New(), Logger: slog.Default()})
+	application, e := app.New(&app.Options{Config: cfg, Database: db, DatabaseDialect: database.SQLite, Cache: memorycache.New(), Queue: queue, Logger: slog.Default(), JobPayloadEncryption: protector})
 	if e != nil {
 		return e
 	}
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		runErr = errors.Join(runErr, application.Shutdown(ctx))
+		if !releaseResources || errors.Is(runErr, web.ErrHandlersRunning) {
+			return
+		}
+		shutdownErr := application.Shutdown(ctx)
+		if shutdownErr != nil {
+			releaseResources = false
+		}
+		runErr = errors.Join(runErr, shutdownErr)
 	}()
+	if notifications != nil {
+		if e = application.UsePlugin(notifications); e != nil {
+			return e
+		}
+	}
 	if e = application.UsePlugin(authPlugin); e != nil {
 		return e
 	}
@@ -83,6 +108,9 @@ func run() (runErr error) {
 		return e
 	}
 	if *migrate {
+		if e = migrateQueue(ctx, queue.Migrate); e != nil {
+			return e
+		}
 		migrationCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		if e = application.MigrateAllUp(migrationCtx); e != nil {
@@ -91,13 +119,33 @@ func run() (runErr error) {
 		// Every SQL limiter uses the same schema, so one migration installs it.
 		return limits[0].Migrate(migrationCtx)
 	}
+	stopNotifications := startNotificationWorkers(ctx, stop, application, notificationQueues)
+	defer func() {
+		join, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		err := stopNotifications(join)
+		if errors.Is(err, errNotificationWorkersRunning) {
+			releaseResources = false
+		}
+		runErr = errors.Join(runErr, err)
+	}()
 	cleanupCtx, cancelCleanup := context.WithCancel(ctx)
 	cleanupDone := make(chan struct{})
 	go func() {
 		defer close(cleanupDone)
 		cleanupRateLimiters(cleanupCtx, limits)
 	}()
-	defer func() { cancelCleanup(); <-cleanupDone }()
+	defer func() {
+		cancelCleanup()
+		join, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		select {
+		case <-cleanupDone:
+		case <-join.Done():
+			releaseResources = false
+			runErr = errors.Join(runErr, join.Err())
+		}
+	}()
 	site := web.New(application)
 	site.API("/api", func(r *web.Router) {
 		r.Get("/private", func(c *web.Context) error {
