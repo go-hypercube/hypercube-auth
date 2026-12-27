@@ -673,8 +673,8 @@ func (s *Service) hasOtherLogin(r Repository, userID, excludedIdentifier, exclud
 // SessionData opens data only after rechecking the principal's active grant.
 // The stable grant ID preserves values across access-token refreshes.
 func (s *Service) SessionData(ctx context.Context, p Principal) (*session.Session, error) {
-	if s.options.Sessions == nil {
-		return nil, ErrUnavailable
+	if err := s.options.Sessions.Validate(); err != nil {
+		return nil, errors.Join(ErrUnavailable, err)
 	}
 	var expiry time.Time
 	err := s.store.Transact(ctx, func(r Repository) error {

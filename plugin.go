@@ -88,6 +88,11 @@ func (p *Plugin) Register(ctx context.Context, a *plugin.App) (*plugin.Registrat
 	if options.Sessions == nil {
 		options.Sessions = a.Sessions()
 	}
+	if options.API {
+		if err := options.Sessions.Validate(); err != nil {
+			return nil, fmt.Errorf("auth API sessions: %w: %w", ErrUnavailable, err)
+		}
+	}
 	options.Events = a.Events
 	service, e := NewService(options, store)
 	if e != nil {

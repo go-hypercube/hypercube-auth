@@ -546,3 +546,5 @@ SQLite tests always run. Set `POSTGRES_DSN` and `MYSQL_DSN` to dedicated empty t
 databases to include live database tests. Unset variables skip those cases;
 configured unreachable services fail. MySQL requires `parseTime=true&loc=UTC`.
 The suites refuse pre-existing auth tables and only clean up records they own.
+
+Shared application cache and queue are optional. Injected resources remain caller-owned. API session attachment requires a valid auth override or application session provider. Browser session requirements are checked by web handler preparation. Dependency failures preserve `auth.ErrUnavailable` and shared session/queue error identities.
