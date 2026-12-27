@@ -64,23 +64,13 @@ func newFixture(t *testing.T, configure func(*Options)) *fixture {
 	o.Hasher = fastHasher{}
 	o.Keys = map[string][]byte{"one": []byte(strings.Repeat("k", 32))}
 	o.ActiveKey = "one"
-	o.Sender = SenderFunc(func(ctx context.Context, m Message) error {
-		select {
-		case messages <- m:
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	})
+	o.Notifications = newTestNotifications(t, messages, clock.Now)
 	if configure != nil {
 		configure(&o)
 	}
 	s, e := NewService(o, store)
 	must(t, e)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { defer close(done); s.RunDelivery(ctx) }()
-	t.Cleanup(func() { cancel(); <-done })
+	ctx := t.Context()
 	return &fixture{s, db, store, clock, messages, ctx}
 }
 

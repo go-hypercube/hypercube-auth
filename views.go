@@ -217,8 +217,8 @@ func (s *Service) accountPage(c *web.Context) error {
 	if s.options.Email || s.options.Phone {
 		v.Forms = append(v.Forms,
 			ViewForm{prefix + "/password/confirm", b.text("auth.ui.confirm_identity"), []ViewField{field("password", b.text("auth.ui.current_password"), "password"), field("code", b.text("auth.ui.optional_authenticator_code"), "text")}},
-			ViewForm{prefix + "/password/change", b.text("auth.ui.set_new_password"), []ViewField{field("password", b.text("auth.ui.new_password_length"), "password")}},
-			ViewForm{prefix + "/identifiers/start", b.text("auth.ui.add_identifier"), s.identifierFields(&b)})
+			ViewForm{prefix + "/password/change", b.text("auth.ui.set_new_password"), []ViewField{field("password", b.text("auth.ui.new_password_length"), "password")}})
+		v.Forms = append(v.Forms, ViewForm{prefix + "/identifiers/start", b.text("auth.ui.add_identifier"), s.identifierFields(&b)})
 	}
 	ids, e := s.Identifiers(c.Request.Context(), p.UserID)
 	if e != nil {

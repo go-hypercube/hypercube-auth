@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	notification "github.com/go-hypercube/hypercube-notification"
 )
 
 var (
@@ -247,17 +249,13 @@ type Message struct {
 	To, Purpose, Code string
 }
 
-// Sender delivers authentication messages with cancellation and deadlines.
-type Sender interface {
-	// Send delivers a message without retaining its confidential code.
-	Send(context.Context, Message) error
+// NotificationQueue owns readiness and encrypted submission without auth worker ownership.
+type NotificationQueue interface {
+	// ValidateQueue checks configuration without I/O or queue submission.
+	ValidateQueue(...notification.ChannelID) error
+	// Queue prepares and submits notifications using encrypted jobs.
+	Queue(context.Context, notification.Notification, []notification.Recipient, notification.SendOptions) (notification.Report, error)
 }
-
-// SenderFunc adapts a function to Sender.
-type SenderFunc func(context.Context, Message) error
-
-// Send calls the wrapped sender function.
-func (f SenderFunc) Send(ctx context.Context, m Message) error { return f(ctx, m) }
 
 // Repository is scoped to one serializable transaction. Implementations must
 // enforce unique IDs and identifier/external ownership. Do not retain it.

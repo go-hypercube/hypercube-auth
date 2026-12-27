@@ -30,7 +30,7 @@ func exerciseAuthSQLRateLimits(t *testing.T, store *SQLStore) {
 	options.Hasher = fastHasher{}
 	options.Keys = map[string][]byte{"test": []byte(strings.Repeat("k", 32))}
 	options.ActiveKey = "test"
-	options.Sender = SenderFunc(func(context.Context, Message) error { return nil })
+	options.Notifications = newTestNotifications(t, make(chan Message, 128))
 	prefix := uuid.NewString() + "/"
 	var instances []*sqllimit.Limiter
 	scopes := make(map[string]bool)
@@ -74,7 +74,7 @@ func exerciseAuthRateLimits(t *testing.T, ctx context.Context, first, second *Se
 	require.NoError(t, err)
 	var message Message
 	select {
-	case message = <-first.delivery:
+	case message = <-first.options.Notifications.(*testNotificationQueue).messages:
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}

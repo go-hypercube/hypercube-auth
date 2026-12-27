@@ -6,10 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
-
-	"github.com/go-hypercube/go-hypercube/i18n"
 
 	"github.com/go-hypercube/go-hypercube/database/sqltime"
 	"github.com/go-hypercube/go-hypercube/session"
@@ -28,8 +25,6 @@ type Service struct {
 	hashSlots chan struct{}
 	// dummyHash supports password checks for unknown identifiers.
 	dummyHash string
-	// delivery queues messages for the application-owned delivery worker.
-	delivery chan Message
 }
 
 // NewService validates dependencies and constructs a service without starting workers.
@@ -37,7 +32,10 @@ func NewService(options Options, store Store) (*Service, error) {
 	if err := options.validate(); err != nil {
 		return nil, err
 	}
-	if store == nil {
+	if err := options.validateNotifications(); err != nil {
+		return nil, err
+	}
+	if nilValue(store) {
 		return nil, fmt.Errorf("auth: store required")
 	}
 	translator, err := withAuthTranslations(options.Translator)
@@ -56,7 +54,7 @@ func NewService(options Options, store Store) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Service{options: options, store: store, rates: rates, hashSlots: make(chan struct{}, options.HashConcurrency), delivery: make(chan Message, 128)}
+	s := &Service{options: options, store: store, rates: rates, hashSlots: make(chan struct{}, options.HashConcurrency)}
 	dummy, e := randomToken()
 	if e != nil {
 		return nil, e
@@ -162,20 +160,23 @@ func (s *Service) verifyPassword(ctx context.Context, password, hash string) (bo
 }
 
 // challenge persists bounded flow state and returns its challenge token.
-func (s *Service) challenge(r Repository, purpose, userID, proof string, payload any) (string, error) {
+func (s *Service) challenge(r Repository, purpose, userID, proof string, payload any) (token string, expiresAt time.Time, err error) {
 	token, e := randomToken()
 	if e != nil {
-		return "", e
+		return "", time.Time{}, e
 	}
 	b, e := json.Marshal(payload)
 	if e != nil {
-		return "", e
+		return "", time.Time{}, e
 	}
 	c := Challenge{ID: digest(token), Purpose: purpose, UserID: userID, Payload: string(b), ExpiresAt: sqltime.Normalize(s.now().Add(s.options.ChallengeLifetime))}
 	if proof != "" {
 		c.SecretHash = s.proof(c.ID + ":" + proof)
 	}
-	return token, r.SaveChallenge(c)
+	if err := r.SaveChallenge(c); err != nil {
+		return "", time.Time{}, err
+	}
+	return token, c.ExpiresAt, nil
 }
 
 // readChallenge loads a challenge only when its purpose and expiry are valid.
@@ -203,47 +204,6 @@ func (s *Service) checkCode(r Repository, c *Challenge, code string) error {
 		return e
 	}
 	return ErrInvalidChallenge
-}
-
-// queueMessage queues delivery without blocking indefinitely.
-func (s *Service) queueMessage(ctx context.Context, m Message) error {
-	m.Locale = s.options.Translator.Match(i18n.Locale(ctx).String(), "").String()
-	select {
-	case s.delivery <- m:
-		return nil
-	default:
-		return ErrUnavailable
-	}
-}
-
-// RunDelivery owns four bounded workers until ctx is canceled. The plugin starts
-// and joins it automatically. Standalone services must run it themselves.
-// Recovery requests enqueue indistinguishable jobs even for unknown accounts.
-func (s *Service) RunDelivery(ctx context.Context) {
-	var workers sync.WaitGroup
-	for i := 0; i < 4; i++ {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case m := <-s.delivery:
-					if m.To == "" {
-						continue
-					}
-					deliveryCtx, cancel := context.WithTimeout(i18n.WithLocale(i18n.WithTranslator(ctx, s.options.Translator), s.options.Translator.Match(m.Locale, "")), s.options.DeliveryTimeout)
-					err := s.options.Sender.Send(deliveryCtx, m)
-					cancel()
-					if err != nil {
-						s.event(ctx, "delivery_failed", "", "", m.Purpose)
-					}
-				}
-			}
-		}()
-	}
-	workers.Wait()
 }
 
 // identityPayload stores a pending registration or identifier change.
@@ -279,25 +239,23 @@ func (s *Service) BeginRegistration(ctx context.Context, kind IdentifierKind, va
 		return "", e
 	}
 	var token string
+	var expiresAt time.Time
 	var deliver bool
 	e = s.mutate(ctx, func(r Repository) error {
-		deliver = false
+		token, expiresAt, deliver = "", time.Time{}, false
 		_, e := r.GetIdentifier(identifierID(kind, value))
 		if e != nil && !errors.Is(e, ErrNotFound) {
 			return e
 		}
 		deliver = errors.Is(e, ErrNotFound)
-		token, e = s.challenge(r, "register", "", code, identityPayload{Kind: kind, Value: value})
+		token, expiresAt, e = s.challenge(r, "register", "", code, identityPayload{Kind: kind, Value: value})
 		return e
 	})
 	if e != nil {
 		return "", e
 	}
-	m := Message{}
-	if deliver {
-		m = Message{Kind: kind, To: value, Purpose: "registration", Code: code}
-	}
-	if e = s.queueMessage(ctx, m); e != nil {
+	m := Message{Kind: kind, To: value, Purpose: "registration", Code: code}
+	if e = s.queueNotification(ctx, registrationNotification{s.notificationContent(ctx, m)}, m, expiresAt, !deliver); e != nil {
 		return "", e
 	}
 	return token, nil
@@ -511,9 +469,10 @@ func (s *Service) BeginPasswordReset(ctx context.Context, kind IdentifierKind, v
 		return "", e
 	}
 	var token string
+	var expiresAt time.Time
 	var send bool
 	e = s.mutate(ctx, func(r Repository) error {
-		send = false
+		token, expiresAt, send = "", time.Time{}, false
 		userID := ""
 		identifier, e := r.GetIdentifier(identifierID(kind, value))
 		if e == nil {
@@ -532,17 +491,14 @@ func (s *Service) BeginPasswordReset(ctx context.Context, kind IdentifierKind, v
 		} else if !errors.Is(e, ErrNotFound) {
 			return e
 		}
-		token, e = s.challenge(r, "reset", userID, code, identityPayload{Kind: kind, Value: value})
+		token, expiresAt, e = s.challenge(r, "reset", userID, code, identityPayload{Kind: kind, Value: value})
 		return e
 	})
 	if e != nil {
 		return "", e
 	}
-	m := Message{}
-	if send {
-		m = Message{Kind: kind, To: value, Purpose: "password reset", Code: code}
-	}
-	if e = s.queueMessage(ctx, m); e != nil {
+	m := Message{Kind: kind, To: value, Purpose: "password reset", Code: code}
+	if e = s.queueNotification(ctx, passwordResetNotification{s.notificationContent(ctx, m)}, m, expiresAt, !send); e != nil {
 		return "", e
 	}
 	return token, nil

@@ -25,7 +25,9 @@ Built-in API messages, browser screens, and email/SMS text use the shared
 overridden through application catalogs. Standalone services can configure
 `Options.Translator`; plugins inherit `app.Options.Translator`. Queued deliveries
 capture `Message.Locale`, and custom delivery templates receive that metadata.
-Register the plugin before application setup:
+Configure the host's encrypted queue first, then register notification and auth
+before application setup. This composition enables email delivery; the runnable
+example also handles phone delivery when enabled:
 
 ```go
 options, err := auth.OptionsFromConfig(application.Config())
@@ -43,11 +45,35 @@ options.NewRateLimiter = func(namespace string, policy ratelimiter.Policy) (rate
     limiters = append(limiters, limiter)
     return limiter, nil
 }
+mailOptions, err := mail.OptionsFromConfig(application.Config())
+if err != nil {
+    return err
+}
+mailService, err := mail.NewService(mailOptions)
+if err != nil {
+    return err
+}
+channel, err := notification.NewMailChannel(notification.MailChannelOptions{
+    Transport: mailService, From: mailOptions.From,
+})
+if err != nil {
+    return err
+}
+notificationOptions, err := notification.OptionsFromConfig(application.Config(), notification.Options{
+    Channels: []notification.Channel{channel},
+})
+if err != nil {
+    return err
+}
+notifications, err := notification.New(notification.PluginOptions{Service: notificationOptions})
+if err != nil {
+    return err
+}
 authentication, err := auth.New(options)
 if err != nil {
     return err
 }
-if err := application.UsePlugin(authentication); err != nil {
+if err := application.UsePlugin(authentication, notifications); err != nil {
     return err
 }
 ```
@@ -59,13 +85,15 @@ The factory above uses `sqllimit` for
 framework's `ratelimiter` package. `Setup` constructs the four limiters. During
 deployment migration, also call `limiters[0].Migrate(ctx)` with a bounded context;
 all SQL limiter instances share one schema. The runnable example's `-migrate`
-command installs both schemas.
+command installs auth, rate-limiter, and persistent queue schemas.
 Default SQL storage supports PostgreSQL, MySQL/InnoDB, and SQLite. Enable SQLite
 foreign keys and use WAL, a busy timeout, and `_txlock=immediate` with the
 `mattn/go-sqlite3` driver.
 
 Copy `examples/auth/.env.example` to `.env`, configure SMTP, and generate **separate** random
-32-byte keys for `APP_KEY` and `AUTH_KEYS` using `openssl rand -base64 32`.
+32-byte keys for `APP_KEY`, `AUTH_KEYS`, and `JOB_PAYLOAD_KEYS` using
+`openssl rand -base64 32`. `AUTH_KEYS` uses `id:base64` entries;
+`JOB_PAYLOAD_KEYS` is a JSON object mapping key IDs to base64 values.
 Then run the included SQLite example:
 
 ```sh
@@ -130,7 +158,7 @@ method, and authentication/MFA timestamps.
 | `AUTH_IP_RATE_PERIOD`, `AUTH_IDENTIFIER_RATE_PERIOD`, `AUTH_MFA_ENROLL_RATE_PERIOD` | 1m |
 | `AUTH_RESEND_COOLDOWN` | 1m |
 | `AUTH_HASH_CONCURRENCY` | 4 per process |
-| `AUTH_DELIVERY_TIMEOUT` | 10s |
+| `NOTIFICATION_TIMEOUT` | 10s (shared notification setting) |
 | `AUTH_WEB_PREFIX` / `AUTH_API_PREFIX` | `/auth` / `/api/auth` |
 
 The active keyring entry is selected by `AUTH_ACTIVE_KEY`. `AUTH_KEYS` is a
@@ -334,13 +362,35 @@ plugin exposes `DisableUser` to immediately deny access while that work runs.
 
 ## Customization and operations
 
-- Replace `Sender` with your notification service. Built-in `Delivery` dispatches
-  to SMTP (verified STARTTLS/implicit TLS) and Twilio adapters. Templates are
-  replaceable on those adapters.
-- Default delivery uses four bounded, plugin-owned workers and a bounded
-  in-memory queue, keeping delivery timing out of recovery responses. Pending
-  messages can be lost on process termination; users can request a new code.
-  Supply a sender backed by your durable delivery system when needed.
+- Auth owns message content; `Options.Notifications` supplies encrypted queued delivery.
+  Without explicit injection, the auth plugin resolves the notification plugin
+  (`notification >= v0.1.0`). Standalone hosts register `service.Jobs()` with
+  their encrypted dispatcher before calling `auth.NewService`.
+- Shared mail/SMS channels require usable default senders and transports.
+  Configure `MAIL_FROM`, `MAIL_SMTP_ADDRESS`, `MAIL_SMTP_USERNAME`,
+  `MAIL_SMTP_PASSWORD`, and optional `MAIL_SMTP_IMPLICIT_TLS` for email.
+  Phone delivery uses `SMS_FROM`, `SMS_TWILIO_ACCOUNT_SID`, and
+  `SMS_TWILIO_AUTH_TOKEN`. Load these only for enabled delivery channels.
+- Set `NOTIFICATION_QUEUE_ENABLED=true` and configure an independent persistent
+  `JOB_PAYLOAD_ACTIVE_KEY_ID`/`JOB_PAYLOAD_KEYS` keyring. Notification jobs require
+  encryption even with `JOB_PAYLOAD_REQUIRE_ALL=false`. `NOTIFICATION_TIMEOUT`
+  bounds preparation and dispatch; `MAIL_TIMEOUT` and `SMS_TIMEOUT` bound shared
+  transports. Auth's record/proof keyring remains separate.
+- `MailTemplate func(Message) (subject, body string)` and
+  `SMSTemplate func(Message) string` customize content only. Mail is plain text;
+  recipients, channel selection, expiry, and queue policy remain auth-owned.
+- Existing-registration and ineligible-recovery requests enqueue fully rendered
+  encrypted no-op snapshots. Workers acknowledge them without provider calls.
+  Each request submits once after the transaction commits. Enqueue failures and
+  uncertain outcomes return `ErrUnavailable`; committed challenges expire normally
+  without automatic resubmission. Worker retries cover only definite transient
+  provider failures and always honor the original challenge expiry.
+- Email or phone authentication always requires configured notification delivery,
+  including when registration is disabled: recovery and identifier verification
+  still need the corresponding channel, encrypted queue, and registered jobs.
+- Observe delivery through `notification.LifecycleEvent`; auth audit events cover
+  authentication outcomes. Events and public errors contain no message content,
+  destinations, proof codes, or raw provider errors.
 - Replace `Views` using `ViewRenderer`, or JSON responses using `Respond`.
   Disable `UI` when building your own screens.
 - `BeforeRegister`, `AllowLogin`, and `RequireMFA` are policy callbacks.
@@ -362,8 +412,16 @@ plugin exposes `DisableUser` to immediately deny access while that work runs.
   `auth/cleanup` command and `Service.Cleanup` also support manual cleanup.
   Shutdown cancels and joins owned workers before releasing application resources.
 
-Standalone `NewService` users must run `RunDelivery(ctx)` and cancel/join it
-before closing storage. Plugin users get this lifecycle automatically.
+Applications own notification workers and must cancel and join them before
+closing queue/database resources. Auth owns only its hourly cleanup worker with
+a 30-second cleanup bound. `Service.Cleanup` and `auth/cleanup` remain available.
+The auth and invoice examples install a persistent SQL queue, expose explicit
+migration setup, and own all notification workers.
+
+Notification snapshot version 2 requires an explicit `deliver` or `noop`
+disposition. Upgrade producers and workers together. Recreate development queues
+instead of replaying version-1 jobs. Delivery retains at-least-once settlement;
+provider effects are not guaranteed exactly once.
 
 ## Verification
 
@@ -458,14 +516,17 @@ driver, so recreate development schemas when switching from the old rate buckets
 
 The plugin bundles its own English and Arabic `auth.*` catalogs. Registering it
 loads them automatically before any plugin registration hook. The application
-translator is shared by routes, authentication middleware, and delivery workers;
+translator is shared by routes and authentication middleware;
 application catalog overrides take precedence over all plugin defaults.
 
-Standalone `NewService`, SMTP, and Twilio calls also load auth defaults without
-extra setup. Inject `Options.Translator` or bind a translator to a sender's context
-to customize messages. `auth.Catalogs()` exposes the embedded JSON filesystem for
-independent translator composition using `translator.WithDefaults(auth.Catalogs())`.
-Queued deliveries retain their originating locale in `Message.Locale`.
+Standalone `NewService` composes auth defaults beneath `Options.Translator`.
+`auth.Catalogs()` exposes the embedded JSON filesystem for independent translator
+composition with `translator.WithDefaults(auth.Catalogs())`. Builders capture the
+originating matched locale and auth translator, then render before enqueueing.
+Workers need neither auth builders nor auth catalogs; replacement workers deliver
+only the completed encrypted snapshot. `Message.Locale` is the immutable content
+customization input's originating language.
+
 
 ## Development and CI
 

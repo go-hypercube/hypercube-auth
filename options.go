@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-hypercube/go-hypercube/i18n"
+	notification "github.com/go-hypercube/hypercube-notification"
 
 	"github.com/go-hypercube/go-hypercube/config"
 	"github.com/go-hypercube/go-hypercube/event"
@@ -37,8 +38,8 @@ type Options struct {
 	Issuer, BaseURL, WebPrefix, APIPrefix, LoginRedirect string
 	// SessionLifetime and RememberLifetime bound browser grants; AccessLifetime and RefreshLifetime bound API credentials.
 	SessionLifetime, RememberLifetime, AccessLifetime, RefreshLifetime time.Duration
-	// ChallengeLifetime bounds challenges; RecentLifetime bounds reauthentication; ResendCooldown throttles delivery; DeliveryTimeout bounds sender calls.
-	ChallengeLifetime, RecentLifetime, ResendCooldown, DeliveryTimeout time.Duration
+	// ChallengeLifetime bounds challenges; RecentLifetime bounds reauthentication; ResendCooldown throttles delivery.
+	ChallengeLifetime, RecentLifetime, ResendCooldown time.Duration
 	// ChallengeAttempts bounds failed proofs per challenge, independently of rate policies.
 	ChallengeAttempts int
 	// HashConcurrency limits expensive password hashes per process.
@@ -62,8 +63,12 @@ type Options struct {
 	NewRateLimiter func(namespace string, policy ratelimiter.Policy) (ratelimiter.Limiter, error)
 	// Hasher overrides the default Argon2id password hasher.
 	Hasher PasswordHasher
-	// Sender delivers verification and recovery messages.
-	Sender Sender
+	// Notifications prepares and submits auth messages through encrypted channel jobs.
+	Notifications NotificationQueue
+	// MailTemplate optionally customizes the subject and plain-text body only.
+	MailTemplate func(Message) (subject, body string)
+	// SMSTemplate optionally customizes the SMS body only.
+	SMSTemplate func(Message) string
 	// Providers maps route names to external identity adapters.
 	Providers map[string]ExternalProvider
 	// MobileRedirects lists exact allowed app callback URLs.
@@ -94,7 +99,7 @@ func DefaultOptions() Options {
 		SessionLifetime: 2 * time.Hour, RememberLifetime: 30 * 24 * time.Hour,
 		AccessLifetime: 15 * time.Minute, RefreshLifetime: 30 * 24 * time.Hour,
 		ChallengeLifetime: 10 * time.Minute, RecentLifetime: 5 * time.Minute,
-		ResendCooldown: time.Minute, DeliveryTimeout: 10 * time.Second,
+		ResendCooldown:    time.Minute,
 		ChallengeAttempts: 5, HashConcurrency: 4,
 		IPRateLimit:            ratelimiter.Policy{Algorithm: ratelimiter.FixedWindow, Limit: 30, Period: time.Minute},
 		IdentifierRateLimit:    ratelimiter.Policy{Algorithm: ratelimiter.FixedWindow, Limit: 5, Period: time.Minute},
@@ -120,7 +125,7 @@ func (o Options) validate() error {
 			return fmt.Errorf("auth: %s policy: %w", rule.namespace, err)
 		}
 	}
-	for name, value := range map[string]any{"sender": o.Sender, "hasher": o.Hasher, "store": o.Store, "views": o.Views, "access tokens": o.AccessTokens} {
+	for name, value := range map[string]any{"hasher": o.Hasher, "store": o.Store, "views": o.Views, "access tokens": o.AccessTokens} {
 		if value != nil && nilValue(value) {
 			return fmt.Errorf("%w: nil %s", ErrInvalidInput, name)
 		}
@@ -134,7 +139,7 @@ func (o Options) validate() error {
 	if o.Issuer == "" || o.Clock == nil || o.ClientIP == nil {
 		return fmt.Errorf("%w: issuer, clock and client IP resolver required", ErrInvalidInput)
 	}
-	for _, d := range []time.Duration{o.SessionLifetime, o.RememberLifetime, o.AccessLifetime, o.RefreshLifetime, o.ChallengeLifetime, o.RecentLifetime, o.ResendCooldown, o.DeliveryTimeout} {
+	for _, d := range []time.Duration{o.SessionLifetime, o.RememberLifetime, o.AccessLifetime, o.RefreshLifetime, o.ChallengeLifetime, o.RecentLifetime, o.ResendCooldown} {
 		if d <= 0 {
 			return fmt.Errorf("%w: lifetimes must be positive", ErrInvalidInput)
 		}
@@ -150,18 +155,8 @@ func (o Options) validate() error {
 			return fmt.Errorf("%w: invalid keyring", ErrInvalidInput)
 		}
 	}
-	if (o.Email || o.Phone) && o.Sender == nil {
-		return fmt.Errorf("%w: enabled email/phone authentication requires a sender", ErrInvalidInput)
-	}
-	if sender, ok := o.Sender.(interface{ Validate() error }); ok {
-		if e := sender.Validate(); e != nil {
-			return e
-		}
-		if sender, ok := o.Sender.(interface{ ValidateChannels(bool, bool) error }); ok {
-			if e := sender.ValidateChannels(o.Email, o.Phone); e != nil {
-				return e
-			}
-		}
+	if o.deliveryRequired() && o.Notifications != nil && nilValue(o.Notifications) {
+		return fmt.Errorf("%w: nil notification queue", ErrInvalidInput)
 	}
 	if hasher, ok := o.Hasher.(interface{ Validate() error }); ok {
 		if e := hasher.Validate(); e != nil {
@@ -242,7 +237,7 @@ func OptionsFromConfig(c config.Config) (Options, error) {
 	if v, ok := c.Lookup("AUTH_MFA"); ok {
 		o.MFA = MFAMode(v)
 	}
-	for key, dst := range map[string]*time.Duration{"SESSION_LIFETIME": &o.SessionLifetime, "REMEMBER_LIFETIME": &o.RememberLifetime, "ACCESS_LIFETIME": &o.AccessLifetime, "REFRESH_LIFETIME": &o.RefreshLifetime, "CHALLENGE_LIFETIME": &o.ChallengeLifetime, "RECENT_LIFETIME": &o.RecentLifetime, "RESEND_COOLDOWN": &o.ResendCooldown, "DELIVERY_TIMEOUT": &o.DeliveryTimeout} {
+	for key, dst := range map[string]*time.Duration{"SESSION_LIFETIME": &o.SessionLifetime, "REMEMBER_LIFETIME": &o.RememberLifetime, "ACCESS_LIFETIME": &o.AccessLifetime, "REFRESH_LIFETIME": &o.RefreshLifetime, "CHALLENGE_LIFETIME": &o.ChallengeLifetime, "RECENT_LIFETIME": &o.RecentLifetime, "RESEND_COOLDOWN": &o.ResendCooldown} {
 		if v, ok := c.Lookup("AUTH_" + key); ok {
 			d, e := time.ParseDuration(v)
 			if e != nil {
@@ -283,22 +278,6 @@ func OptionsFromConfig(c config.Config) (Options, error) {
 		}
 	}
 	lookup := func(k string) string { v, _ := c.Lookup("AUTH_" + k); return v }
-	mail := &SMTP{Address: lookup("SMTP_ADDRESS"), Username: lookup("SMTP_USERNAME"), Password: lookup("SMTP_PASSWORD"), From: lookup("MAIL_FROM")}
-	sms := &Twilio{AccountSID: lookup("TWILIO_ACCOUNT_SID"), AuthToken: lookup("TWILIO_AUTH_TOKEN"), From: lookup("TWILIO_FROM")}
-	if o.Email && (mail.Address == "" || mail.From == "") {
-		return o, fmt.Errorf("AUTH_SMTP_ADDRESS and AUTH_MAIL_FROM required")
-	}
-	if o.Phone && (sms.AccountSID == "" || sms.AuthToken == "" || sms.From == "") {
-		return o, fmt.Errorf("Twilio configuration required")
-	}
-	delivery := Delivery{}
-	if o.Email {
-		delivery.Email = mail
-	}
-	if o.Phone {
-		delivery.Phone = sms
-	}
-	o.Sender = delivery
 	enabled := map[string]bool{}
 	for _, name := range []string{"GOOGLE", "APPLE", "OIDC"} {
 		if value, ok := c.Lookup("AUTH_" + name + "_ENABLED"); ok {
@@ -335,3 +314,44 @@ func splitNonempty(v string) []string {
 	}
 	return strings.Split(v, ",")
 }
+
+// deliveryRequired reports whether enabled identifier flows need notification facilities.
+func (o Options) deliveryRequired() bool { return o.Email || o.Phone }
+
+// deliveryChannels returns exactly the enabled outbound identifier adapters.
+func (o Options) deliveryChannels() []notification.ChannelID {
+	var channels []notification.ChannelID
+	if o.Email {
+		channels = append(channels, notification.ChannelMail)
+	}
+	if o.Phone {
+		channels = append(channels, notification.ChannelSMS)
+	}
+	return channels
+}
+
+// validateNotifications checks readiness only when outbound delivery is enabled.
+func (o Options) validateNotifications() error {
+	if !o.deliveryRequired() {
+		return nil
+	}
+	if nilValue(o.Notifications) {
+		return fmt.Errorf("%w: notification queue required", ErrUnavailable)
+	}
+	if err := o.Notifications.ValidateQueue(o.deliveryChannels()...); err != nil {
+		return &notificationDependencyError{cause: err}
+	}
+	return nil
+}
+
+// notificationDependencyError preserves readiness identities behind a safe startup description.
+type notificationDependencyError struct {
+	// cause is retained without formatting collaborator details.
+	cause error
+}
+
+// Error returns a fixed auth readiness description.
+func (*notificationDependencyError) Error() string { return "auth: notification queue unavailable" }
+
+// Unwrap preserves both auth availability and underlying readiness identities.
+func (e *notificationDependencyError) Unwrap() []error { return []error{ErrUnavailable, e.cause} }

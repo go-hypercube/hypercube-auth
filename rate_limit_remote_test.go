@@ -36,7 +36,7 @@ func TestRemoteRateLimiters(t *testing.T) {
 			options.Hasher = fastHasher{}
 			options.Keys = map[string][]byte{"test": []byte(strings.Repeat("k", 32))}
 			options.ActiveKey = "test"
-			options.Sender = SenderFunc(func(context.Context, Message) error { return nil })
+			options.Notifications = newTestNotifications(t, make(chan Message, 128))
 			f := newFixture(t, nil)
 			services := make([]*Service, 0, 2)
 			for range 2 {

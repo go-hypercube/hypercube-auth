@@ -49,7 +49,7 @@ func (s *Service) finishPrimary(ctx context.Context, r Repository, user User, me
 		next = "enroll_mfa"
 	}
 	if next != "" {
-		token, e := s.challenge(r, next, user.ID, "", primaryPayload{method, options, s.now()})
+		token, _, e := s.challenge(r, next, user.ID, "", primaryPayload{method, options, s.now()})
 		return Result{Challenge: token, Next: next, ExpiresAt: sqltime.Pointer(s.now().Add(s.options.ChallengeLifetime))}, e
 	}
 	return s.issueGrant(ctx, r, user.ID, method, options, s.now(), nil)
@@ -523,7 +523,9 @@ func (s *Service) BeginIdentifierChange(ctx context.Context, p Principal, kind I
 		return "", e
 	}
 	var token string
+	var expiresAt time.Time
 	e = s.mutate(ctx, func(r Repository) error {
+		token, expiresAt = "", time.Time{}
 		g, e := s.recent(ctx, r, p)
 		if e != nil {
 			return e
@@ -542,13 +544,14 @@ func (s *Service) BeginIdentifierChange(ctx context.Context, p Principal, kind I
 		} else if !errors.Is(e, ErrNotFound) {
 			return e
 		}
-		token, e = s.challenge(r, "identifier", g.UserID, code, identityPayload{kind, value, oldID})
+		token, expiresAt, e = s.challenge(r, "identifier", g.UserID, code, identityPayload{kind, value, oldID})
 		return e
 	})
 	if e != nil {
 		return "", e
 	}
-	if e = s.queueMessage(ctx, Message{Kind: kind, To: value, Purpose: "identifier verification", Code: code}); e != nil {
+	m := Message{Kind: kind, To: value, Purpose: "identifier verification", Code: code}
+	if e = s.queueNotification(ctx, identifierVerificationNotification{s.notificationContent(ctx, m)}, m, expiresAt, false); e != nil {
 		return "", e
 	}
 	return token, nil
