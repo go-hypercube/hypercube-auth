@@ -21,9 +21,10 @@ type SQLStore struct {
 }
 
 // NewSQLStore validates the database and SQL dialect without migrating the schema.
+// Missing SQL returns an error matching database.ErrDatabaseRequired.
 func NewSQLStore(db *sql.DB, dialect database.Dialect) (*SQLStore, error) {
 	if db == nil {
-		return nil, fmt.Errorf("auth: database required")
+		return nil, fmt.Errorf("auth SQL store: %w", database.ErrDatabaseRequired)
 	}
 	if err := dialect.Validate(); err != nil {
 		return nil, err
