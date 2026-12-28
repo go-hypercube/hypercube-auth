@@ -82,6 +82,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: go-hypercube/go-hypercube
+          # Core testing helpers introduced by go-hypercube/go-hypercube#57.
+          ref: 6c48ac70347b01f32657393c2256ec5ebcfb1baa
           path: go-hypercube
       - uses: actions/checkout@v7
         with:
@@ -172,6 +174,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: go-hypercube/go-hypercube
+          # Core testing helpers introduced by go-hypercube/go-hypercube#57.
+          ref: 6c48ac70347b01f32657393c2256ec5ebcfb1baa
           path: go-hypercube
       - uses: actions/checkout@v7
         with:

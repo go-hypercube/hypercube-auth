@@ -548,3 +548,11 @@ configured unreachable services fail. MySQL requires `parseTime=true&loc=UTC`.
 The suites refuse pre-existing auth tables and only clean up records they own.
 
 Shared application cache and queue are optional. Injected resources remain caller-owned. API session attachment requires a valid auth override or application session provider. Browser session requirements are checked by web handler preparation. Dependency failures preserve `auth.ErrUnavailable` and shared session/queue error identities.
+
+The core testing helpers are exercised by
+[`TestTestingHelpersRealCredentialsParallel`](testing_helpers_test.go). It reuses
+the SQLite and notification fixtures, starts the real auth plugin with `apptest`,
+and sends bearer credentials, browser cookies, and CSRF tokens through the normal
+HTTP middleware with `webtest`. Parallel cases use the same account identifier
+while checking separate databases, cache entries, notification state, and revoked
+credentials.
