@@ -58,7 +58,7 @@ func run() (runErr error) {
 	}()
 	var limits []*sqllimit.Limiter
 	options.NewRateLimiter = func(namespace string, policy ratelimiter.Policy) (ratelimiter.Limiter, error) {
-		limiter, err := sqllimit.New(db, sqllimit.SQLite, policy, namespace)
+		limiter, err := sqllimit.New(db, database.SQLite, policy, namespace)
 		if err != nil {
 			return nil, err
 		}
@@ -69,7 +69,7 @@ func run() (runErr error) {
 	if e != nil {
 		return e
 	}
-	queue, e := sqlqueue.New(db, sqlqueue.SQLite)
+	queue, e := sqlqueue.New(db, database.SQLite)
 	if e != nil {
 		return e
 	}

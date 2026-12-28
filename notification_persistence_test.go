@@ -31,7 +31,7 @@ func notificationHost(t *testing.T, path string, wrappers ...func(queue.Queue) q
 	t.Helper()
 	db, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
-	q, err := sqlqueue.New(db, sqlqueue.SQLite, sqlqueue.WithPollingTimeout(0))
+	q, err := sqlqueue.New(db, database.SQLite, sqlqueue.WithPollingTimeout(0))
 	require.NoError(t, err)
 	require.NoError(t, q.Migrate(t.Context()))
 	protector, err := payload.New(payload.Options{ActiveKeyID: "queue-test", Keys: map[string][]byte{"queue-test": bytes.Repeat([]byte{7}, 32)}})

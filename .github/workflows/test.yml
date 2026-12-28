@@ -82,7 +82,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: go-hypercube/go-hypercube
-          ref: 737fa5f788390ca11adab5fc7c3807c17954c631
+          ref: 8a71b5dd09fa64e93565059a27bbe31fd60fcce9
           path: go-hypercube
       - uses: actions/checkout@v7
         with:
@@ -91,6 +91,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: go-hypercube/hypercube-ratelimiter-sql
+          ref: 5885df64aa10360d196be7d445b4a13d956d5735
           path: hypercube-ratelimiter-sql
       - uses: actions/checkout@v7
         with:
@@ -127,7 +128,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: go-hypercube/hypercube-queue-sql
-          ref: 6d1a98e35ba6fc27006539438d08792f1864e33d
+          ref: b44f101c59f2ded6ec1c2c7f3aa5c42df57ba0ef
           path: hypercube-queue-sql
       - uses: actions/checkout@v7
         with:
@@ -178,7 +179,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: go-hypercube/go-hypercube
-          ref: 737fa5f788390ca11adab5fc7c3807c17954c631
+          ref: 8a71b5dd09fa64e93565059a27bbe31fd60fcce9
           path: go-hypercube
       - uses: actions/checkout@v7
         with:
@@ -187,6 +188,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: go-hypercube/hypercube-ratelimiter-sql
+          ref: 5885df64aa10360d196be7d445b4a13d956d5735
           path: hypercube-ratelimiter-sql
       - uses: actions/checkout@v7
         with:
@@ -223,7 +225,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: go-hypercube/hypercube-queue-sql
-          ref: 6d1a98e35ba6fc27006539438d08792f1864e33d
+          ref: b44f101c59f2ded6ec1c2c7f3aa5c42df57ba0ef
           path: hypercube-queue-sql
       - uses: actions/checkout@v7
         with:
