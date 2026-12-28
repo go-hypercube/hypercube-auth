@@ -19,12 +19,14 @@ import (
 	"time"
 
 	"github.com/go-hypercube/go-hypercube/app"
+	"github.com/go-hypercube/go-hypercube/apptest"
 	"github.com/go-hypercube/go-hypercube/config"
 	"github.com/go-hypercube/go-hypercube/database"
 	"github.com/go-hypercube/go-hypercube/i18n"
 	"github.com/go-hypercube/go-hypercube/plugin"
 	"github.com/go-hypercube/go-hypercube/session"
 	"github.com/go-hypercube/go-hypercube/web"
+	"github.com/go-hypercube/go-hypercube/web/webtest"
 	memorycache "github.com/go-hypercube/hypercube-cache-memory"
 	memoryqueue "github.com/go-hypercube/hypercube-queue-memory"
 )
@@ -33,10 +35,8 @@ import (
 func authHandler(t *testing.T, f *fixture, configure func(*Options)) (http.Handler, *app.App) {
 	t.Helper()
 	f.clock.micros.Store(time.Now().UTC().UnixMicro())
-	cfg, e := config.NewEnvConfigFromString("")
-	must(t, e)
-	application, e := app.New(&app.Options{Translator: f.s.options.Translator, Config: cfg, Database: f.db, DatabaseDialect: database.SQLite, Cache: memorycache.New(), Queue: memoryqueue.New(), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
-	must(t, e)
+	h := apptest.New(t, apptest.Options{App: app.Options{Translator: f.s.options.Translator, Database: f.db, DatabaseDialect: database.SQLite}})
+	application := h.App
 	o := f.s.options
 	o.Store = f.store
 	o.UI = true
@@ -63,13 +63,7 @@ func authHandler(t *testing.T, f *fixture, configure func(*Options)) (http.Handl
 			return c.JSON(200, map[string]string{"value": value})
 		}).Middleware(RequireAuth(BearerGuard))
 	})
-	handler, e := site.Handler(context.Background())
-	must(t, e)
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		must(t, application.Shutdown(ctx))
-	})
+	handler := webtest.Prepare(t.Context(), t, site)
 	return handler, application
 }
 
