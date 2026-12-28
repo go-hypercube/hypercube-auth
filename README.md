@@ -537,3 +537,6 @@ and sends bearer credentials, browser cookies, and CSRF tokens through the norma
 HTTP middleware with `webtest`. Parallel cases use the same account identifier
 while checking separate databases, cache entries, notification state, and revoked
 credentials.
+
+Local CI compatibility: run `make ci-check` before pushing changes. See
+[local CI checks](docs/local-ci.md) for prerequisites, full tests, and logs.
