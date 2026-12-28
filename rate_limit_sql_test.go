@@ -35,7 +35,7 @@ func exerciseAuthSQLRateLimits(t *testing.T, store *SQLStore) {
 	var instances []*sqllimit.Limiter
 	scopes := make(map[string]bool)
 	options.NewRateLimiter = func(namespace string, policy rl.Policy) (rl.Limiter, error) {
-		limiter, err := sqllimit.New(store.DB, sqllimit.Dialect(store.Dialect), policy, prefix+namespace)
+		limiter, err := sqllimit.New(store.DB, store.Dialect, policy, prefix+namespace)
 		if err != nil {
 			return nil, err
 		}

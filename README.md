@@ -37,7 +37,7 @@ options.UI = true
 options.LoginRedirect = "/auth/account"
 var limiters []*sqllimit.Limiter
 options.NewRateLimiter = func(namespace string, policy ratelimiter.Policy) (ratelimiter.Limiter, error) {
-    limiter, err := sqllimit.New(application.DB(), sqllimit.Dialect(application.Dialect()), policy, namespace)
+    limiter, err := sqllimit.New(application.DB(), application.Dialect(), policy, namespace)
     if err != nil {
         return nil, err
     }
