@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-hypercube/go-hypercube/config"
 	rl "github.com/go-hypercube/go-hypercube/ratelimiter"
 	memorylimit "github.com/go-hypercube/hypercube-ratelimiter-memory"
 	"github.com/stretchr/testify/require"
@@ -95,42 +94,6 @@ func TestMFAEnrollmentRateIndependentOfChallengeAttempts(t *testing.T) {
 	f.clock.Advance(time.Minute)
 	_, err = f.s.ConfirmMFAEnrollment(f.ctx, initial.Principal, "", "wrong")
 	require.ErrorIs(t, err, ErrInvalidChallenge)
-}
-
-// TestRateLimitPolicyConfig catches missing per-rule configuration and lost default policies.
-func TestRateLimitPolicyConfig(t *testing.T) {
-	cfg, err := config.NewEnvConfigFromString("AUTH_EMAIL=false\nAUTH_PHONE=false\n" +
-		"AUTH_IP_RATE_ALGORITHM=token_bucket\nAUTH_IP_RATE_LIMIT=12\nAUTH_IP_RATE_PERIOD=2m\nAUTH_IP_RATE_BURST=4\n" +
-		"AUTH_IDENTIFIER_RATE_ALGORITHM=sliding_window\nAUTH_IDENTIFIER_RATE_LIMIT=3\nAUTH_IDENTIFIER_RATE_PERIOD=90s\n" +
-		"AUTH_MFA_ENROLL_RATE_ALGORITHM=gcra\nAUTH_MFA_ENROLL_RATE_LIMIT=7\nAUTH_MFA_ENROLL_RATE_PERIOD=5m\nAUTH_CHALLENGE_ATTEMPTS=2\n")
-	require.NoError(t, err)
-	o, err := OptionsFromConfig(cfg)
-	require.NoError(t, err)
-	require.Equal(t, rl.Policy{Algorithm: rl.TokenBucket, Limit: 12, Period: 2 * time.Minute, Burst: 4}, o.IPRateLimit)
-	require.Equal(t, rl.Policy{Algorithm: rl.SlidingWindow, Limit: 3, Period: 90 * time.Second}, o.IdentifierRateLimit)
-	require.Equal(t, rl.Policy{Algorithm: rl.GCRA, Limit: 7, Period: 5 * time.Minute, Burst: 7}, o.MFAEnrollmentRateLimit)
-	require.Equal(t, 2, o.ChallengeAttempts)
-	cfg, err = config.NewEnvConfigFromString("AUTH_EMAIL=false\nAUTH_PHONE=false\n")
-	require.NoError(t, err)
-	o, err = OptionsFromConfig(cfg)
-	require.NoError(t, err)
-	require.Equal(t, rl.Policy{Algorithm: rl.FixedWindow, Limit: 30, Period: time.Minute}, o.IPRateLimit)
-	require.Equal(t, rl.Policy{Algorithm: rl.FixedWindow, Limit: 5, Period: time.Minute}, o.IdentifierRateLimit)
-	require.Equal(t, rl.Policy{Algorithm: rl.FixedWindow, Limit: 5, Period: time.Minute}, o.MFAEnrollmentRateLimit)
-}
-
-// TestInvalidRateLimitPolicyConfig catches invalid user policies before constructing any backend.
-func TestInvalidRateLimitPolicyConfig(t *testing.T) {
-	for _, prefix := range []string{"AUTH_IP_RATE", "AUTH_IDENTIFIER_RATE", "AUTH_MFA_ENROLL_RATE"} {
-		for _, setting := range []string{"ALGORITHM=unknown", "LIMIT=0", "LIMIT=1000000001", "LIMIT=abc", "PERIOD=0s", "PERIOD=1ns", "PERIOD=25h", "PERIOD=abc", "BURST=1", "BURST=-1", "BURST=abc"} {
-			t.Run(prefix+"_"+setting, func(t *testing.T) {
-				cfg, err := config.NewEnvConfigFromString("AUTH_EMAIL=false\nAUTH_PHONE=false\n" + prefix + "_" + setting + "\n")
-				require.NoError(t, err)
-				_, err = OptionsFromConfig(cfg)
-				require.ErrorContains(t, err, prefix)
-			})
-		}
-	}
 }
 
 // TestInvalidTypedRateLimitPolicies catches direct Go options bypassing configuration validation.

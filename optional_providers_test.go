@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/go-hypercube/go-hypercube/app"
-	"github.com/go-hypercube/go-hypercube/config"
 	"github.com/go-hypercube/go-hypercube/job"
 	"github.com/go-hypercube/go-hypercube/queue"
 	"github.com/go-hypercube/go-hypercube/session"
@@ -37,9 +36,8 @@ func TestAPIProviderRequirements(t *testing.T) {
 			}
 			p, err := New(o)
 			require.NoError(t, err)
-			cfg, err := config.NewEnvConfigFromString("")
-			require.NoError(t, err)
-			a, err := app.New(&app.Options{Config: cfg, Logger: slog.Default()})
+
+			a, err := app.New(&app.Options{Logger: slog.Default()})
 			require.NoError(t, err)
 			t.Cleanup(func() {
 				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -68,9 +66,8 @@ func TestAPIProviderRequirements(t *testing.T) {
 // TestNotificationDependencyPreservesSharedQueueErrors checks real dispatch readiness through both wrappers.
 func TestNotificationDependencyPreservesSharedQueueErrors(t *testing.T) {
 	f := newFixture(t, nil)
-	cfg, err := config.NewEnvConfigFromString("")
-	require.NoError(t, err)
-	host, err := app.New(&app.Options{Config: cfg, Logger: slog.Default()})
+
+	host, err := app.New(&app.Options{Logger: slog.Default()})
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
