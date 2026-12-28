@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/go-hypercube/go-hypercube/app"
-	"github.com/go-hypercube/go-hypercube/config"
 	"github.com/go-hypercube/go-hypercube/database"
 	"github.com/go-hypercube/go-hypercube/event"
 	"github.com/go-hypercube/go-hypercube/i18n"
@@ -41,9 +40,7 @@ func notificationHost(t *testing.T, path string, wrappers ...func(queue.Queue) q
 	if len(wrappers) > 0 {
 		transport = wrappers[0](q)
 	}
-	cfg, err := config.NewEnvConfigFromString("")
-	require.NoError(t, err)
-	host, err := app.New(&app.Options{Config: cfg, Database: db, DatabaseDialect: database.SQLite, Cache: memorycache.New(), Queue: transport, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), JobPayloadEncryption: protector})
+	host, err := app.New(&app.Options{Database: db, DatabaseDialect: database.SQLite, Cache: memorycache.New(), Queue: transport, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), JobPayloadEncryption: protector})
 	require.NoError(t, err)
 	return host, db
 }

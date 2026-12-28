@@ -40,7 +40,7 @@ func run() (runErr error) {
 	if e != nil {
 		return e
 	}
-	options, e := auth.OptionsFromConfig(cfg)
+	options, e := authOptions(cfg)
 	if e != nil {
 		return e
 	}
@@ -77,7 +77,7 @@ func run() (runErr error) {
 	if e != nil {
 		return e
 	}
-	application, e := app.New(&app.Options{Config: cfg, Database: db, DatabaseDialect: database.SQLite, Cache: memorycache.New(), Queue: queue, Logger: slog.Default(), JobPayloadEncryption: protector})
+	application, e := app.New(&app.Options{Database: db, DatabaseDialect: database.SQLite, Cache: memorycache.New(), Queue: queue, Logger: slog.Default(), JobPayloadEncryption: protector})
 	if e != nil {
 		return e
 	}
@@ -146,7 +146,11 @@ func run() (runErr error) {
 			runErr = errors.Join(runErr, join.Err())
 		}
 	}()
-	site := web.New(application)
+	httpSettings, httpErr := httpOptions(cfg)
+	if httpErr != nil {
+		return httpErr
+	}
+	site := web.New(application, web.WithOptions(httpSettings))
 	site.API("/api", func(r *web.Router) {
 		r.Get("/private", func(c *web.Context) error {
 			p, _ := auth.Current(c.Request.Context())

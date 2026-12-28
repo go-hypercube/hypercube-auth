@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/go-hypercube/go-hypercube/app"
-	"github.com/go-hypercube/go-hypercube/config"
 	"github.com/go-hypercube/go-hypercube/database"
 	"github.com/go-hypercube/go-hypercube/job/payload"
 	memorycache "github.com/go-hypercube/hypercube-cache-memory"
@@ -50,9 +49,7 @@ func TestAuthStartupNotificationReadiness(t *testing.T) {
 				protector, err = payload.New(payload.Options{})
 				require.NoError(t, err)
 			}
-			cfg, err := config.NewEnvConfigFromString("")
-			require.NoError(t, err)
-			host, err := app.New(&app.Options{Config: cfg, Database: f.db, DatabaseDialect: database.SQLite, Cache: memorycache.New(), Queue: memoryqueue.New(), Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), JobPayloadEncryption: protector})
+			host, err := app.New(&app.Options{Database: f.db, DatabaseDialect: database.SQLite, Cache: memorycache.New(), Queue: memoryqueue.New(), Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), JobPayloadEncryption: protector})
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, host.Shutdown(context.Background())) })
 			require.NoError(t, host.UsePlugin(authentication))

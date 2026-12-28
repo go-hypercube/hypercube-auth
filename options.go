@@ -2,21 +2,18 @@ package auth
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
 	"net"
 	"net/http"
 	"net/url"
 	"path"
 	"reflect"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/go-hypercube/go-hypercube/i18n"
 	notification "github.com/go-hypercube/hypercube-notification"
 
-	"github.com/go-hypercube/go-hypercube/config"
 	"github.com/go-hypercube/go-hypercube/event"
 	"github.com/go-hypercube/go-hypercube/ratelimiter"
 	"github.com/go-hypercube/go-hypercube/session"
@@ -214,105 +211,6 @@ func nilValue(v any) bool {
 func safeRelative(s string) bool {
 	u, e := url.Parse(s)
 	return e == nil && strings.HasPrefix(s, "/") && !strings.HasPrefix(s, "//") && !strings.ContainsAny(s, "\\\r\n") && u.Host == "" && u.Scheme == ""
-}
-
-// OptionsFromConfig reads only AUTH_* settings and never enables a provider
-// merely because a secret happens to be present.
-func OptionsFromConfig(c config.Config) (Options, error) {
-	o := DefaultOptions()
-	for key, dst := range map[string]*bool{"EMAIL": &o.Email, "PHONE": &o.Phone, "REGISTRATION": &o.Registration, "WEB": &o.Web, "API": &o.API, "UI": &o.UI} {
-		if v, ok := c.Lookup("AUTH_" + key); ok {
-			b, e := strconv.ParseBool(v)
-			if e != nil {
-				return o, fmt.Errorf("AUTH_%s: %w", key, e)
-			}
-			*dst = b
-		}
-	}
-	for key, dst := range map[string]*string{"ISSUER": &o.Issuer, "BASE_URL": &o.BaseURL, "WEB_PREFIX": &o.WebPrefix, "API_PREFIX": &o.APIPrefix, "LOGIN_REDIRECT": &o.LoginRedirect, "ACTIVE_KEY": &o.ActiveKey} {
-		if v, ok := c.Lookup("AUTH_" + key); ok {
-			*dst = v
-		}
-	}
-	if v, ok := c.Lookup("AUTH_MFA"); ok {
-		o.MFA = MFAMode(v)
-	}
-	for key, dst := range map[string]*time.Duration{"SESSION_LIFETIME": &o.SessionLifetime, "REMEMBER_LIFETIME": &o.RememberLifetime, "ACCESS_LIFETIME": &o.AccessLifetime, "REFRESH_LIFETIME": &o.RefreshLifetime, "CHALLENGE_LIFETIME": &o.ChallengeLifetime, "RECENT_LIFETIME": &o.RecentLifetime, "RESEND_COOLDOWN": &o.ResendCooldown} {
-		if v, ok := c.Lookup("AUTH_" + key); ok {
-			d, e := time.ParseDuration(v)
-			if e != nil {
-				return o, e
-			}
-			*dst = d
-		}
-	}
-	for key, dst := range map[string]*int{"CHALLENGE_ATTEMPTS": &o.ChallengeAttempts, "HASH_CONCURRENCY": &o.HashConcurrency} {
-		if v, ok := c.Lookup("AUTH_" + key); ok {
-			n, e := strconv.Atoi(v)
-			if e != nil {
-				return o, e
-			}
-			*dst = n
-		}
-	}
-	if err := o.readRateLimitConfig(c); err != nil {
-		return o, err
-	}
-	o.Keys = map[string][]byte{}
-	if v, ok := c.Lookup("AUTH_KEYS"); ok {
-		for _, item := range strings.Split(v, ",") {
-			id, value, ok := strings.Cut(strings.TrimSpace(item), ":")
-			if !ok {
-				return o, fmt.Errorf("AUTH_KEYS: expected id:base64")
-			}
-			key, e := base64.StdEncoding.DecodeString(value)
-			if e != nil {
-				return o, e
-			}
-			o.Keys[id] = key
-		}
-	}
-	if o.ActiveKey == "" && len(o.Keys) == 1 {
-		for id := range o.Keys {
-			o.ActiveKey = id
-		}
-	}
-	lookup := func(k string) string { v, _ := c.Lookup("AUTH_" + k); return v }
-	enabled := map[string]bool{}
-	for _, name := range []string{"GOOGLE", "APPLE", "OIDC"} {
-		if value, ok := c.Lookup("AUTH_" + name + "_ENABLED"); ok {
-			flag, e := strconv.ParseBool(value)
-			if e != nil {
-				return o, fmt.Errorf("AUTH_%s_ENABLED: %w", name, e)
-			}
-			enabled[name] = flag
-		}
-	}
-	if lookup("MOBILE_REDIRECTS") != "" {
-		o.MobileRedirects = strings.Split(lookup("MOBILE_REDIRECTS"), ",")
-	}
-	if enabled["GOOGLE"] {
-		o.Providers["google"] = Google(lookup("GOOGLE_CLIENT_ID"), lookup("GOOGLE_CLIENT_SECRET"), splitNonempty(lookup("GOOGLE_NATIVE_CLIENT_IDS"))...)
-	}
-	if enabled["APPLE"] {
-		p, e := Apple(AppleOptions{ClientID: lookup("APPLE_CLIENT_ID"), TeamID: lookup("APPLE_TEAM_ID"), KeyID: lookup("APPLE_KEY_ID"), PrivateKey: []byte(lookup("APPLE_PRIVATE_KEY")), NativeClientIDs: splitNonempty(lookup("APPLE_NATIVE_CLIENT_IDS"))})
-		if e != nil {
-			return o, e
-		}
-		o.Providers["apple"] = p
-	}
-	if enabled["OIDC"] {
-		o.Providers["oidc"] = &OIDC{Issuer: lookup("OIDC_ISSUER"), ClientID: lookup("OIDC_CLIENT_ID"), ClientSecret: lookup("OIDC_CLIENT_SECRET")}
-	}
-	return o, nil
-}
-
-// splitNonempty splits a comma-separated setting without producing an empty entry.
-func splitNonempty(v string) []string {
-	if v == "" {
-		return nil
-	}
-	return strings.Split(v, ",")
 }
 
 // deliveryRequired reports whether enabled identifier flows need notification facilities.

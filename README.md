@@ -18,7 +18,7 @@ import "github.com/go-hypercube/hypercube-auth"
 ```
 It uses the normal plugin lifecycle and installs routes only after explicit registration.
 
-Start from `DefaultOptions()` or `OptionsFromConfig(application.Config())`.
+Start from `DefaultOptions()` and supply typed dependencies.
 
 Built-in API messages, browser screens, and email/SMS text use the shared
 [application translator](https://github.com/go-hypercube/go-hypercube/blob/main/i18n/README.md). Every built-in message can be
@@ -30,10 +30,9 @@ before application setup. This composition enables email delivery; the runnable
 example also handles phone delivery when enabled:
 
 ```go
-options, err := auth.OptionsFromConfig(application.Config())
-if err != nil {
-    return err
-}
+options := auth.DefaultOptions()
+options.ActiveKey = "primary"
+options.Keys = persistentKeys
 options.UI = true
 options.LoginRedirect = "/auth/account"
 var limiters []*sqllimit.Limiter
@@ -45,10 +44,13 @@ options.NewRateLimiter = func(namespace string, policy ratelimiter.Policy) (rate
     limiters = append(limiters, limiter)
     return limiter, nil
 }
-mailOptions, err := mail.OptionsFromConfig(application.Config())
+sender, err := mail.NewSMTP(mail.SMTPOptions{Address: smtpAddress})
 if err != nil {
     return err
 }
+mailOptions := mail.DefaultOptions()
+mailOptions.From = mail.Address{Address: "support@example.com"}
+mailOptions.Transport = sender
 mailService, err := mail.NewService(mailOptions)
 if err != nil {
     return err
@@ -59,12 +61,9 @@ channel, err := notification.NewMailChannel(notification.MailChannelOptions{
 if err != nil {
     return err
 }
-notificationOptions, err := notification.OptionsFromConfig(application.Config(), notification.Options{
-    Channels: []notification.Channel{channel},
-})
-if err != nil {
-    return err
-}
+notificationOptions := notification.DefaultOptions()
+notificationOptions.Channels = []notification.Channel{channel}
+notificationOptions.Queue.Enabled = true
 notifications, err := notification.New(notification.PluginOptions{Service: notificationOptions})
 if err != nil {
     return err
@@ -94,6 +93,7 @@ Copy `examples/auth/.env.example` to `.env`, configure SMTP, and generate **sepa
 32-byte keys for `APP_KEY`, `AUTH_KEYS`, and `JOB_PAYLOAD_KEYS` using
 `openssl rand -base64 32`. `AUTH_KEYS` uses `id:base64` entries;
 `JOB_PAYLOAD_KEYS` is a JSON object mapping key IDs to base64 values.
+These variables are conventions of the example; shared services do not read them.
 Then run the included SQLite example:
 
 ```sh
@@ -140,29 +140,28 @@ method, and authentication/MFA timestamps.
 
 ## Features and defaults
 
-| Option / configuration | Default |
+| Typed option | Default |
 | --- | --- |
-| `AUTH_EMAIL`, `AUTH_REGISTRATION`, `AUTH_WEB`, `AUTH_API` | true |
-| `AUTH_PHONE`, `AUTH_UI` | false |
-| `AUTH_MFA` | `disabled`; also `optional`, `required` |
-| `AUTH_SESSION_LIFETIME` | 2h |
-| `AUTH_REMEMBER_LIFETIME` | 720h |
-| `AUTH_ACCESS_LIFETIME` | 15m |
-| `AUTH_REFRESH_LIFETIME` | 720h, absolute per grant |
-| `AUTH_CHALLENGE_LIFETIME` | 10m |
-| `AUTH_RECENT_LIFETIME` | 5m |
-| `AUTH_CHALLENGE_ATTEMPTS` | 5 unsuccessful attempts |
-| `AUTH_IDENTIFIER_RATE_LIMIT` / `AUTH_IP_RATE_LIMIT` | 5 / 30 |
-| `AUTH_MFA_ENROLL_RATE_LIMIT` | 5 |
-| `AUTH_IP_RATE_ALGORITHM`, `AUTH_IDENTIFIER_RATE_ALGORITHM`, `AUTH_MFA_ENROLL_RATE_ALGORITHM` | `fixed_window` |
-| `AUTH_IP_RATE_PERIOD`, `AUTH_IDENTIFIER_RATE_PERIOD`, `AUTH_MFA_ENROLL_RATE_PERIOD` | 1m |
-| `AUTH_RESEND_COOLDOWN` | 1m |
-| `AUTH_HASH_CONCURRENCY` | 4 per process |
-| `NOTIFICATION_TIMEOUT` | 10s (shared notification setting) |
-| `AUTH_WEB_PREFIX` / `AUTH_API_PREFIX` | `/auth` / `/api/auth` |
+| `Email`, `Registration`, `Web`, `API` | true |
+| `Phone`, `UI` | false |
+| `MFA` | `disabled`; also `optional`, `required` |
+| `SessionLifetime` | 2h |
+| `RememberLifetime` | 720h |
+| `AccessLifetime` | 15m |
+| `RefreshLifetime` | 720h, absolute per grant |
+| `ChallengeLifetime` | 10m |
+| `RecentLifetime` | 5m |
+| `ChallengeAttempts` | 5 unsuccessful attempts |
+| `IdentifierRateLimit.Limit` / `IPRateLimit.Limit` | 5 / 30 |
+| `MFAEnrollmentRateLimit.Limit` | 5 |
+| `IPRateLimit.Algorithm`, `IdentifierRateLimit.Algorithm`, `MFAEnrollmentRateLimit.Algorithm` | `fixed_window` |
+| `IPRateLimit.Period`, `IdentifierRateLimit.Period`, `MFAEnrollmentRateLimit.Period` | 1m |
+| `ResendCooldown` | 1m |
+| `HashConcurrency` | 4 per process |
+| `notification.Options.Timeout` | 10s (shared notification setting) |
+| `WebPrefix` / `APIPrefix` | `/auth` / `/api/auth` |
 
-The active keyring entry is selected by `AUTH_ACTIVE_KEY`. `AUTH_KEYS` is a
-comma-separated list of `id:base64` entries. Keep prior keys while TOTP factors or
+The active keyring entry is selected by `ActiveKey`. `Keys` maps IDs to raw 32-byte keys. Keep prior keys while TOTP factors or
 temporary encrypted proofs still use them. Removing an old key without migrating
 its records makes those proofs unavailable; the plugin does not silently remove
 MFA. The keyring is separate from Hypercube's CSRF key.
@@ -217,26 +216,9 @@ options.IdentifierRateLimit = ratelimiter.Policy{
 }
 ```
 
-`OptionsFromConfig` supports these policy prefixes:
-
-| Option | Environment prefix |
-| --- | --- |
-| `IPRateLimit` | `AUTH_IP_RATE` |
-| `IdentifierRateLimit` | `AUTH_IDENTIFIER_RATE` |
-| `MFAEnrollmentRateLimit` | `AUTH_MFA_ENROLL_RATE` |
-
-Each prefix accepts `_ALGORITHM`, `_LIMIT`, `_PERIOD`, and `_BURST`, for example
-`AUTH_IP_RATE_ALGORITHM=token_bucket` and `AUTH_IP_RATE_PERIOD=2m`. Omitted fields
-retain their defaults. Supported algorithms are `fixed_window`, `sliding_window`,
-`sliding_window_counter`, `token_bucket`, and `gcra`. For token bucket and GCRA,
-zero burst defaults to the policy limit; window algorithms require zero burst.
-Invalid policies fail configuration or service/plugin construction before the
-factory is called. Factories receive normalized core policies.
-
-These policy options replace the count-only `IPAttempts` and `IdentifierAttempts`
-fields and the former `AUTH_IP_ATTEMPTS` and `AUTH_IDENTIFIER_ATTEMPTS` settings.
-`ChallengeAttempts` / `AUTH_CHALLENGE_ATTEMPTS` now only bounds failed proofs per
-challenge; the account-wide MFA enrollment budget is configured independently.
+Policies are supplied through `IPRateLimit`, `IdentifierRateLimit`, and
+`MFAEnrollmentRateLimit`. Each policy is normalized and validated before the
+caller-owned factory is invoked. The runnable examples map AUTH_* settings locally.
 Resend limiting retains its sliding-window cooldown semantics.
 
 Registration, login, recovery, OAuth/native starts, and password confirmation
@@ -303,10 +285,10 @@ grant. All access tokens from that grant then fail immediately.
 
 ## Google, Apple, OIDC, and mobile apps
 
-Enable providers explicitly using the configuration in `examples/auth/.env.example`.
-Generic OIDC accepts issuer/client credentials; typed `OIDC` options also expose
-scopes and a custom HTTP client. Set `AUTH_BASE_URL` to the externally reachable
-HTTPS origin. Register exact provider callback URLs:
+Populate `Options.Providers` explicitly with Google, Apple, or OIDC adapters.
+`OIDC` accepts issuer/client credentials, scopes, and a custom HTTP client.
+Set `Options.BaseURL` to the externally reachable HTTPS origin.
+The runnable example maps its own environment conventions from `.env.example`. Register exact provider callback URLs:
 
 ```text
 https://app.example.com/api/auth/callbacks/google
@@ -332,7 +314,7 @@ without weakening CSRF on application forms.
 
 For system-browser mobile sign-in:
 
-1. Register an exact return URI in `AUTH_MOBILE_REDIRECTS`.
+1. Register an exact return URI in `Options.MobileRedirects`.
 2. Generate a random PKCE verifier in the app. POST
    `/api/auth/oauth/{provider}` with `redirect_uri` and its S256 `code_challenge`.
 3. Open the returned authorization URL.
@@ -341,8 +323,8 @@ For system-browser mobile sign-in:
 
 For native Google/Apple SDKs:
 
-1. Configure trusted audiences in `AUTH_GOOGLE_NATIVE_CLIENT_IDS` or
-   `AUTH_APPLE_NATIVE_CLIENT_IDS` (comma-separated).
+1. Configure trusted audiences through the Google adapter arguments or
+   `AppleOptions.NativeClientIDs`.
 2. POST `/api/auth/native/{provider}` with `client_id`.
 3. For Google, pass the returned `nonce` to the SDK. For Apple, pass
    `nonce_sha256` as the authorization request nonce.
@@ -367,15 +349,14 @@ plugin exposes `DisableUser` to immediately deny access while that work runs.
   (`notification >= v0.1.0`). Standalone hosts register `service.Jobs()` with
   their encrypted dispatcher before calling `auth.NewService`.
 - Shared mail/SMS channels require usable default senders and transports.
-  Configure `MAIL_FROM`, `MAIL_SMTP_ADDRESS`, `MAIL_SMTP_USERNAME`,
-  `MAIL_SMTP_PASSWORD`, and optional `MAIL_SMTP_IMPLICIT_TLS` for email.
-  Phone delivery uses `SMS_FROM`, `SMS_TWILIO_ACCOUNT_SID`, and
-  `SMS_TWILIO_AUTH_TOKEN`. Load these only for enabled delivery channels.
-- Set `NOTIFICATION_QUEUE_ENABLED=true` and configure an independent persistent
-  `JOB_PAYLOAD_ACTIVE_KEY_ID`/`JOB_PAYLOAD_KEYS` keyring. Notification jobs require
-  encryption even with `JOB_PAYLOAD_REQUIRE_ALL=false`. `NOTIFICATION_TIMEOUT`
-  bounds preparation and dispatch; `MAIL_TIMEOUT` and `SMS_TIMEOUT` bound shared
-  transports. Auth's record/proof keyring remains separate.
+  Supply `mail.Options.From` and `Transport`, using `mail.NewSMTP` for SMTP,
+  or `sms.Options.From` and `Transport`, using `sms.NewTwilio` for phone delivery.
+  Construct only the channels enabled by the authentication options.
+- Set `notification.Options.Queue.Enabled` and inject an independent persistent
+  protector through `app.Options.JobPayloadEncryption`. Notification jobs require
+  encryption even when `payload.Options.RequireAll` is false.
+  `notification.Options.Timeout` bounds preparation and dispatch; mail and SMS
+  `Options.Timeout` bound their transports. Auth's record/proof keyring stays separate.
 - `MailTemplate func(Message) (subject, body string)` and
   `SMSTemplate func(Message) string` customize content only. Mail is plain text;
   recipients, channel selection, expiry, and queue policy remain auth-owned.

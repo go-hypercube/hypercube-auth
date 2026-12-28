@@ -20,7 +20,6 @@ import (
 
 	"github.com/go-hypercube/go-hypercube/app"
 	"github.com/go-hypercube/go-hypercube/apptest"
-	"github.com/go-hypercube/go-hypercube/config"
 	"github.com/go-hypercube/go-hypercube/database"
 	"github.com/go-hypercube/go-hypercube/i18n"
 	"github.com/go-hypercube/go-hypercube/plugin"
@@ -101,9 +100,8 @@ func TestPluginCoreServices(t *testing.T) {
 				o.Translator = translator
 				o.Sessions = nil
 				if test.override {
-					cfg, err := config.NewEnvConfigFromString("")
-					must(t, err)
-					expected, err = session.FromConfig(cfg, memorycache.New())
+
+					expected, err = session.New(session.Options{Store: session.CacheStore{Cache: memorycache.New()}})
 					must(t, err)
 					o.Sessions = expected
 				}
@@ -419,9 +417,8 @@ func TestDefaultPluginMigrationsAndDependencies(t *testing.T) {
 	db, e := sql.Open("sqlite3", filepath.Join(t.TempDir(), "plugin.db")+"?_foreign_keys=on")
 	must(t, e)
 	t.Cleanup(func() { _ = db.Close() })
-	cfg, e := config.NewEnvConfigFromString("")
-	must(t, e)
-	application, e := app.New(&app.Options{Translator: f.s.options.Translator, Config: cfg, Database: db, DatabaseDialect: database.SQLite, Cache: memorycache.New(), Queue: memoryqueue.New(), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+
+	application, e := app.New(&app.Options{Translator: f.s.options.Translator, Database: db, DatabaseDialect: database.SQLite, Cache: memorycache.New(), Queue: memoryqueue.New(), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	must(t, e)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
