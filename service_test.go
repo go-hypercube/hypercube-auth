@@ -510,7 +510,7 @@ func TestEnrollmentChallengeOverridesSession(t *testing.T) {
 	_, e = f.s.AuthenticateSession(f.ctx, a.Principal.SessionID)
 	must(t, e)
 	var count int
-	must(t, f.db.QueryRow("SELECT COUNT(*) FROM auth_factors WHERE id=?", a.Principal.UserID).Scan(&count))
+	must(t, f.db.QueryRow("SELECT COUNT(*) FROM auth_factors WHERE user_id=(SELECT id FROM auth_users WHERE public_id=?)", a.Principal.UserID).Scan(&count))
 	if count != 0 {
 		t.Fatal("created factor for cookie owner")
 	}

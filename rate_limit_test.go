@@ -446,7 +446,7 @@ func TestPasswordConfirmationWithoutPasswordIsRateLimited(t *testing.T) {
 			UserID: initial.Principal.UserID, Provider: "oidc", Issuer: "https://issuer.example", Subject: "subject",
 		})
 	}))
-	_, err := f.db.Exec("DELETE FROM auth_passwords WHERE id=?", initial.Principal.UserID)
+	_, err := f.db.Exec("DELETE FROM auth_passwords WHERE user_id=(SELECT id FROM auth_users WHERE public_id=?)", initial.Principal.UserID)
 	require.NoError(t, err)
 	for range 2 {
 		_, err = f.s.ConfirmPassword(f.ctx, *initial.Principal, "wrong", "")

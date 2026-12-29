@@ -22,6 +22,7 @@ func TestSQLRepositorySQLite(t *testing.T) {
 // exerciseSQLRepository checks native types and every repository record on each backend.
 func exerciseSQLRepository(t *testing.T, store *SQLStore) {
 	t.Helper()
+	assertGeneratedAuthKeys(t, store)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	instant := time.Date(2030, 1, 2, 3, 4, 5, 123456789, time.FixedZone("offset", 3*3600))
@@ -244,10 +245,10 @@ func exerciseSQLCleanup(t *testing.T, store *SQLStore, userID string, now time.T
 func assertAuthNativeTypes(t *testing.T, store *SQLStore) {
 	t.Helper()
 	for _, tc := range []struct{ table, column, postgres, mysql, sqlite string }{
-		{"auth_users", "id", "uuid", "char", "TEXT"},
+		{"auth_users", "public_id", "uuid", "char", "TEXT"},
 		{"auth_users", "created_at", "timestamptz", "datetime", "TEXT"},
 		{"auth_grants", "mfa_at", "timestamptz", "datetime", "TEXT"},
-		{"auth_challenges", "user_id", "uuid", "char", "TEXT"},
+		{"auth_challenges", "user_id", "int8", "bigint", "BIGINT"},
 		{"auth_challenges", "payload", "jsonb", "json", "TEXT"},
 		{"auth_factors", "confirmed", "bool", "tinyint", "INTEGER"},
 	} {
@@ -264,4 +265,46 @@ func assertAuthNativeTypes(t *testing.T, store *SQLStore) {
 			require.Equal(t, tc.sqlite, actual)
 		}
 	}
+}
+
+// assertGeneratedAuthKeys checks real metadata and identity stability on each backend.
+func assertGeneratedAuthKeys(t *testing.T, store *SQLStore) {
+	t.Helper()
+	for _, table := range []string{"auth_users", "auth_identifiers", "auth_passwords", "auth_external_accounts", "auth_factors", "auth_recovery_codes", "auth_grants", "auth_tokens", "auth_challenges"} {
+		var kind string
+		switch store.Dialect {
+		case database.SQLite:
+			must(t, store.DB.QueryRowContext(t.Context(), "SELECT type FROM pragma_table_info(?) WHERE name='id' AND pk=1", table).Scan(&kind))
+			require.Equal(t, "INTEGER", kind)
+			var ddl string
+			must(t, store.DB.QueryRowContext(t.Context(), "SELECT sql FROM sqlite_master WHERE name=?", table).Scan(&ddl))
+			require.Contains(t, ddl, "AUTOINCREMENT")
+		case database.Postgres:
+			must(t, store.DB.QueryRowContext(t.Context(), "SELECT identity_generation FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=$1 AND column_name='id' AND data_type='bigint'", table).Scan(&kind))
+			require.Equal(t, "ALWAYS", kind)
+		case database.MySQL:
+			must(t, store.DB.QueryRowContext(t.Context(), "SELECT extra FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name=? AND column_name='id' AND data_type='bigint' AND column_key='PRI'", table).Scan(&kind))
+			require.Contains(t, kind, "auto_increment")
+		}
+	}
+	first, second := uuid.NewString(), uuid.NewString()
+	now := time.Now()
+	for _, id := range []string{first, second} {
+		must(t, store.Transact(t.Context(), func(r Repository) error { return r.SaveUser(User{ID: id, CreatedAt: now, UpdatedAt: now}) }))
+	}
+	var a, b int64
+	must(t, store.DB.QueryRowContext(t.Context(), "SELECT id FROM auth_users WHERE public_id="+store.Dialect.Placeholder(1), first).Scan(&a))
+	must(t, store.DB.QueryRowContext(t.Context(), "SELECT id FROM auth_users WHERE public_id="+store.Dialect.Placeholder(1), second).Scan(&b))
+	require.Greater(t, b, a)
+	must(t, store.Transact(t.Context(), func(r Repository) error { return r.SaveUser(User{ID: first, CreatedAt: now, UpdatedAt: now}) }))
+	var retained int64
+	must(t, store.DB.QueryRowContext(t.Context(), "SELECT id FROM auth_users WHERE public_id="+store.Dialect.Placeholder(1), first).Scan(&retained))
+	require.Equal(t, a, retained)
+	require.ErrorIs(t, store.Transact(t.Context(), func(r Repository) error {
+		return r.SavePassword(Password{ID: uuid.NewString(), Hash: "missing", UpdatedAt: now})
+	}), ErrNotFound)
+	require.ErrorIs(t, store.Transact(t.Context(), func(r Repository) error {
+		return r.SaveChallenge(Challenge{ID: "missing-owner", UserID: uuid.NewString()})
+	}), ErrNotFound)
+	require.ErrorIs(t, store.Transact(t.Context(), func(r Repository) error { return r.SaveChallenge(Challenge{ID: "unknown-owner", UserID: "not-a-user"}) }), ErrNotFound)
 }
