@@ -558,3 +558,15 @@ recreate that disposable database and reapply migrations and seeders. Back up an
 needed data first. Startup does not automatically erase or convert existing data.
 Generated IDs increase for successful sequential inserts, but need not be gapless
 or reflect transaction commit order. Upserts retain the existing numeric identity.
+
+## Developer workbench
+
+Call `RegisterInspector(inspector)` before application setup to register this
+module's typed event adapter. Construct the inspector before the app and call
+`inspector.Attach(app)` before `Setup`. The workbench requires an application
+redactor and explicit route authorization; see the core `inspect` package.
+
+The adapter uses the existing credential-free events. It includes event name,
+authentication method and safe user/session identifiers, subject to application
+redaction. Failed logins appear in failure filters. Credentials, account objects,
+passwords, tokens and challenges are never serialized by this adapter.

@@ -6,15 +6,15 @@ require (
 	github.com/coreos/go-oidc/v3 v3.21.0
 	github.com/go-hypercube/go-hypercube v0.0.0
 	github.com/go-hypercube/hypercube-cache-memory v0.1.1-0.20261228102121-4894a570f2d4
-	github.com/go-hypercube/hypercube-mail v0.0.0
-	github.com/go-hypercube/hypercube-notification v0.0.0
+	github.com/go-hypercube/hypercube-mail v0.0.0-20261229160514-ea28020f375e
+	github.com/go-hypercube/hypercube-notification v0.0.0-20261229161904-a227acc7034a
 	github.com/go-hypercube/hypercube-queue-memory v0.0.0-20261003003617-851cf943d034
 	github.com/go-hypercube/hypercube-queue-sql v0.0.0
 	github.com/go-hypercube/hypercube-ratelimiter-memory v0.0.0
 	github.com/go-hypercube/hypercube-ratelimiter-redis v0.0.0
 	github.com/go-hypercube/hypercube-ratelimiter-sql v0.0.0
 	github.com/go-hypercube/hypercube-ratelimiter-valkey v0.0.0
-	github.com/go-hypercube/hypercube-sms v0.0.0
+	github.com/go-hypercube/hypercube-sms v0.0.0-20261229160729-d2e28544f47d
 	github.com/go-jose/go-jose/v4 v4.1.4
 	github.com/go-sql-driver/mysql v1.9.3
 	github.com/google/uuid v1.6.0
@@ -48,6 +48,7 @@ require (
 	github.com/jackc/puddle/v2 v2.2.3 // indirect
 	github.com/jonboulle/clockwork v0.5.0 // indirect
 	github.com/leodido/go-urn v1.5.0 // indirect
+	github.com/ngrok/sqlmw v0.0.0-20220520173518-97c9c04efc79 // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
 	github.com/robfig/cron/v3 v3.0.1 // indirect
 	github.com/ugorji/go/codec v1.3.2 // indirect
