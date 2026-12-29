@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-hypercube/go-hypercube/database"
 	"github.com/go-hypercube/go-hypercube/database/sqltime"
+	"github.com/google/uuid"
 )
 
 // SQLStore persists auth records using serializable SQL transactions.
@@ -108,6 +109,41 @@ func (r *sqlRepository) exec(q string, args ...any) (sql.Result, error) {
 
 // upsert inserts or replaces a record using dialect-specific syntax.
 func (r *sqlRepository) upsert(table string, columns []string, values ...any) error {
+	columns = append([]string(nil), columns...)
+	lookup := map[string]string{"users": "public_id", "identifiers": "identifier_hash", "passwords": "user_id", "external_accounts": "account_hash", "factors": "user_id", "recovery_codes": "code_hash", "grants": "public_id", "tokens": "token_hash", "challenges": "public_id"}[table]
+	columns[0] = lookup
+	for i, col := range columns {
+		parent := ""
+		if col == "user_id" {
+			parent = "users"
+		}
+		if col == "grant_id" {
+			parent = "grants"
+		}
+		if parent == "" {
+			continue
+		}
+		value := values[i]
+		if nullable, ok := value.(sql.NullString); ok {
+			if !nullable.Valid {
+				values[i] = nil
+				continue
+			}
+			value = nullable.String
+		}
+		// PostgreSQL UUID input errors also denote an absent public user reference.
+		if parent == "users" && r.dialect == database.Postgres {
+			if _, err := uuid.Parse(fmt.Sprint(value)); err != nil {
+				return ErrNotFound
+			}
+		}
+		var numeric int64
+		err := r.tx.QueryRowContext(r.ctx, "SELECT id FROM auth_"+parent+" WHERE public_id="+r.dialect.Placeholder(1), value).Scan(&numeric)
+		if err != nil {
+			return notFound(err)
+		}
+		values[i] = numeric
+	}
 	placeholders := make([]string, len(columns))
 	for i := range columns {
 		placeholders[i] = r.dialect.Placeholder(i + 1)
@@ -130,7 +166,7 @@ func (r *sqlRepository) upsert(table string, columns []string, values ...any) er
 	if r.dialect == database.MySQL {
 		q += " AS incoming ON DUPLICATE KEY UPDATE "
 	} else {
-		q += " ON CONFLICT (id) DO UPDATE SET "
+		q += " ON CONFLICT (" + lookup + ") DO UPDATE SET "
 	}
 	q += strings.Join(assignments, ",")
 	_, err := r.exec(q, values...)
@@ -148,7 +184,7 @@ func notFound(err error) error {
 // GetUser loads the account by its record ID.
 func (r *sqlRepository) GetUser(id string) (User, error) {
 	var v User
-	err := r.tx.QueryRowContext(r.ctx, "SELECT id,created_at,updated_at,disabled_at FROM auth_users WHERE id="+r.dialect.Placeholder(1), id).Scan(&v.ID, sqltime.Scan(&v.CreatedAt), sqltime.Scan(&v.UpdatedAt), sqltime.ScanOptional(&v.DisabledAt))
+	err := r.tx.QueryRowContext(r.ctx, "SELECT public_id,created_at,updated_at,disabled_at FROM auth_users WHERE public_id="+r.dialect.Placeholder(1), id).Scan(&v.ID, sqltime.Scan(&v.CreatedAt), sqltime.Scan(&v.UpdatedAt), sqltime.ScanOptional(&v.DisabledAt))
 	return v, notFound(err)
 }
 
@@ -160,7 +196,7 @@ func (r *sqlRepository) SaveUser(v User) error {
 // GetIdentifier loads the login identifier by its record ID.
 func (r *sqlRepository) GetIdentifier(id string) (Identifier, error) {
 	var v Identifier
-	err := r.tx.QueryRowContext(r.ctx, "SELECT id,user_id,kind,value,verified_at FROM auth_identifiers WHERE id="+r.dialect.Placeholder(1), id).Scan(&v.ID, &v.UserID, &v.Kind, &v.Value, sqltime.ScanOptional(&v.VerifiedAt))
+	err := r.tx.QueryRowContext(r.ctx, "SELECT identifier_hash,(SELECT public_id FROM auth_users WHERE auth_users.id=auth_identifiers.user_id),kind,value,verified_at FROM auth_identifiers WHERE identifier_hash="+r.dialect.Placeholder(1), id).Scan(&v.ID, &v.UserID, &v.Kind, &v.Value, sqltime.ScanOptional(&v.VerifiedAt))
 	return v, notFound(err)
 }
 
@@ -171,7 +207,7 @@ func (r *sqlRepository) SaveIdentifier(v Identifier) error {
 
 // Identifiers lists the account's login identifiers.
 func (r *sqlRepository) Identifiers(userID string) ([]Identifier, error) {
-	rows, e := r.tx.QueryContext(r.ctx, "SELECT id,user_id,kind,value,verified_at FROM auth_identifiers WHERE user_id="+r.dialect.Placeholder(1)+" ORDER BY id", userID)
+	rows, e := r.tx.QueryContext(r.ctx, "SELECT identifier_hash,(SELECT public_id FROM auth_users WHERE auth_users.id=auth_identifiers.user_id),kind,value,verified_at FROM auth_identifiers WHERE user_id=(SELECT id FROM auth_users WHERE public_id="+r.dialect.Placeholder(1)+") ORDER BY identifier_hash", userID)
 	if e != nil {
 		return nil, e
 	}
@@ -189,14 +225,14 @@ func (r *sqlRepository) Identifiers(userID string) ([]Identifier, error) {
 
 // DeleteIdentifier removes the login identifier by its record ID.
 func (r *sqlRepository) DeleteIdentifier(id string) error {
-	_, e := r.exec("DELETE FROM auth_identifiers WHERE id="+r.dialect.Placeholder(1), id)
+	_, e := r.exec("DELETE FROM auth_identifiers WHERE identifier_hash="+r.dialect.Placeholder(1), id)
 	return e
 }
 
 // GetPassword loads the password hash by its record ID.
 func (r *sqlRepository) GetPassword(id string) (Password, error) {
 	var v Password
-	err := r.tx.QueryRowContext(r.ctx, "SELECT id,hash,updated_at FROM auth_passwords WHERE id="+r.dialect.Placeholder(1), id).Scan(&v.ID, &v.Hash, sqltime.Scan(&v.UpdatedAt))
+	err := r.tx.QueryRowContext(r.ctx, "SELECT (SELECT public_id FROM auth_users WHERE auth_users.id=auth_passwords.user_id),hash,updated_at FROM auth_passwords WHERE user_id=(SELECT id FROM auth_users WHERE public_id="+r.dialect.Placeholder(1)+")", id).Scan(&v.ID, &v.Hash, sqltime.Scan(&v.UpdatedAt))
 	return v, notFound(err)
 }
 
@@ -208,7 +244,7 @@ func (r *sqlRepository) SavePassword(v Password) error {
 // GetExternal loads the external provider binding by its record ID.
 func (r *sqlRepository) GetExternal(id string) (ExternalAccount, error) {
 	var v ExternalAccount
-	err := r.tx.QueryRowContext(r.ctx, "SELECT id,user_id,provider,issuer,subject FROM auth_external_accounts WHERE id="+r.dialect.Placeholder(1), id).Scan(&v.ID, &v.UserID, &v.Provider, &v.Issuer, &v.Subject)
+	err := r.tx.QueryRowContext(r.ctx, "SELECT account_hash,(SELECT public_id FROM auth_users WHERE auth_users.id=auth_external_accounts.user_id),provider,issuer,subject FROM auth_external_accounts WHERE account_hash="+r.dialect.Placeholder(1), id).Scan(&v.ID, &v.UserID, &v.Provider, &v.Issuer, &v.Subject)
 	return v, notFound(err)
 }
 
@@ -219,7 +255,7 @@ func (r *sqlRepository) SaveExternal(v ExternalAccount) error {
 
 // Externals lists the account's external provider bindings.
 func (r *sqlRepository) Externals(userID string) ([]ExternalAccount, error) {
-	rows, e := r.tx.QueryContext(r.ctx, "SELECT id,user_id,provider,issuer,subject FROM auth_external_accounts WHERE user_id="+r.dialect.Placeholder(1)+" ORDER BY id", userID)
+	rows, e := r.tx.QueryContext(r.ctx, "SELECT account_hash,(SELECT public_id FROM auth_users WHERE auth_users.id=auth_external_accounts.user_id),provider,issuer,subject FROM auth_external_accounts WHERE user_id=(SELECT id FROM auth_users WHERE public_id="+r.dialect.Placeholder(1)+") ORDER BY account_hash", userID)
 	if e != nil {
 		return nil, e
 	}
@@ -237,14 +273,14 @@ func (r *sqlRepository) Externals(userID string) ([]ExternalAccount, error) {
 
 // DeleteExternal removes the external provider binding by its record ID.
 func (r *sqlRepository) DeleteExternal(id string) error {
-	_, e := r.exec("DELETE FROM auth_external_accounts WHERE id="+r.dialect.Placeholder(1), id)
+	_, e := r.exec("DELETE FROM auth_external_accounts WHERE account_hash="+r.dialect.Placeholder(1), id)
 	return e
 }
 
 // GetFactor loads the TOTP factor by its record ID.
 func (r *sqlRepository) GetFactor(id string) (Factor, error) {
 	var v Factor
-	err := r.tx.QueryRowContext(r.ctx, "SELECT id,secret,confirmed,last_step FROM auth_factors WHERE id="+r.dialect.Placeholder(1), id).Scan(&v.ID, &v.Secret, &v.Confirmed, &v.LastStep)
+	err := r.tx.QueryRowContext(r.ctx, "SELECT (SELECT public_id FROM auth_users WHERE auth_users.id=auth_factors.user_id),secret,confirmed,last_step FROM auth_factors WHERE user_id=(SELECT id FROM auth_users WHERE public_id="+r.dialect.Placeholder(1)+")", id).Scan(&v.ID, &v.Secret, &v.Confirmed, &v.LastStep)
 	return v, notFound(err)
 }
 
@@ -255,14 +291,14 @@ func (r *sqlRepository) SaveFactor(v Factor) error {
 
 // DeleteFactor removes the TOTP factor by its record ID.
 func (r *sqlRepository) DeleteFactor(id string) error {
-	_, e := r.exec("DELETE FROM auth_factors WHERE id="+r.dialect.Placeholder(1), id)
+	_, e := r.exec("DELETE FROM auth_factors WHERE user_id=(SELECT id FROM auth_users WHERE public_id="+r.dialect.Placeholder(1)+")", id)
 	return e
 }
 
 // GetRecovery loads the recovery-code digest by its record ID.
 func (r *sqlRepository) GetRecovery(id string) (RecoveryCode, error) {
 	var v RecoveryCode
-	err := r.tx.QueryRowContext(r.ctx, "SELECT id,user_id FROM auth_recovery_codes WHERE id="+r.dialect.Placeholder(1), id).Scan(&v.ID, &v.UserID)
+	err := r.tx.QueryRowContext(r.ctx, "SELECT code_hash,(SELECT public_id FROM auth_users WHERE auth_users.id=auth_recovery_codes.user_id) FROM auth_recovery_codes WHERE code_hash="+r.dialect.Placeholder(1), id).Scan(&v.ID, &v.UserID)
 	return v, notFound(err)
 }
 
@@ -273,14 +309,14 @@ func (r *sqlRepository) SaveRecovery(v RecoveryCode) error {
 
 // DeleteRecovery removes the recovery-code digest by its record ID.
 func (r *sqlRepository) DeleteRecovery(id string) error {
-	_, e := r.exec("DELETE FROM auth_recovery_codes WHERE id="+r.dialect.Placeholder(1), id)
+	_, e := r.exec("DELETE FROM auth_recovery_codes WHERE code_hash="+r.dialect.Placeholder(1), id)
 	return e
 }
 
 // GetGrant loads the authentication grant by its record ID.
 func (r *sqlRepository) GetGrant(id string) (Grant, error) {
 	var v Grant
-	err := r.tx.QueryRowContext(r.ctx, "SELECT id,user_id,kind,method,created_at,authenticated_at,mfa_at,expires_at,revoked_at FROM auth_grants WHERE id="+r.dialect.Placeholder(1), id).Scan(&v.ID, &v.UserID, &v.Kind, &v.Method, sqltime.Scan(&v.CreatedAt), sqltime.Scan(&v.AuthenticatedAt), sqltime.ScanOptional(&v.MFAAt), sqltime.Scan(&v.ExpiresAt), sqltime.ScanOptional(&v.RevokedAt))
+	err := r.tx.QueryRowContext(r.ctx, "SELECT public_id,(SELECT public_id FROM auth_users WHERE auth_users.id=auth_grants.user_id),kind,method,created_at,authenticated_at,mfa_at,expires_at,revoked_at FROM auth_grants WHERE public_id="+r.dialect.Placeholder(1), id).Scan(&v.ID, &v.UserID, &v.Kind, &v.Method, sqltime.Scan(&v.CreatedAt), sqltime.Scan(&v.AuthenticatedAt), sqltime.ScanOptional(&v.MFAAt), sqltime.Scan(&v.ExpiresAt), sqltime.ScanOptional(&v.RevokedAt))
 	return v, notFound(err)
 }
 
@@ -291,7 +327,7 @@ func (r *sqlRepository) SaveGrant(v Grant) error {
 
 // Grants lists the account's authentication grants.
 func (r *sqlRepository) Grants(userID string) ([]Grant, error) {
-	rows, e := r.tx.QueryContext(r.ctx, "SELECT id,user_id,kind,method,created_at,authenticated_at,mfa_at,expires_at,revoked_at FROM auth_grants WHERE user_id="+r.dialect.Placeholder(1)+" ORDER BY id", userID)
+	rows, e := r.tx.QueryContext(r.ctx, "SELECT public_id,(SELECT public_id FROM auth_users WHERE auth_users.id=auth_grants.user_id),kind,method,created_at,authenticated_at,mfa_at,expires_at,revoked_at FROM auth_grants WHERE user_id=(SELECT id FROM auth_users WHERE public_id="+r.dialect.Placeholder(1)+") ORDER BY auth_grants.public_id", userID)
 	if e != nil {
 		return nil, e
 	}
@@ -310,7 +346,7 @@ func (r *sqlRepository) Grants(userID string) ([]Grant, error) {
 // GetToken loads the token digest by its record ID.
 func (r *sqlRepository) GetToken(id string) (Token, error) {
 	var v Token
-	err := r.tx.QueryRowContext(r.ctx, "SELECT id,grant_id,kind,expires_at,used_at FROM auth_tokens WHERE id="+r.dialect.Placeholder(1), id).Scan(&v.ID, &v.GrantID, &v.Kind, sqltime.Scan(&v.ExpiresAt), sqltime.ScanOptional(&v.UsedAt))
+	err := r.tx.QueryRowContext(r.ctx, "SELECT token_hash,(SELECT public_id FROM auth_grants WHERE auth_grants.id=auth_tokens.grant_id),kind,expires_at,used_at FROM auth_tokens WHERE token_hash="+r.dialect.Placeholder(1), id).Scan(&v.ID, &v.GrantID, &v.Kind, sqltime.Scan(&v.ExpiresAt), sqltime.ScanOptional(&v.UsedAt))
 	return v, notFound(err)
 }
 
@@ -323,7 +359,7 @@ func (r *sqlRepository) SaveToken(v Token) error {
 func (r *sqlRepository) GetChallenge(id string) (Challenge, error) {
 	var v Challenge
 	var userID sql.NullString
-	err := r.tx.QueryRowContext(r.ctx, "SELECT id,purpose,user_id,secret_hash,payload,expires_at,attempts FROM auth_challenges WHERE id="+r.dialect.Placeholder(1), id).Scan(&v.ID, &v.Purpose, &userID, &v.SecretHash, &v.Payload, sqltime.Scan(&v.ExpiresAt), &v.Attempts)
+	err := r.tx.QueryRowContext(r.ctx, "SELECT public_id,purpose,(SELECT public_id FROM auth_users WHERE auth_users.id=auth_challenges.user_id),secret_hash,payload,expires_at,attempts FROM auth_challenges WHERE public_id="+r.dialect.Placeholder(1), id).Scan(&v.ID, &v.Purpose, &userID, &v.SecretHash, &v.Payload, sqltime.Scan(&v.ExpiresAt), &v.Attempts)
 	v.UserID = userID.String
 	return v, notFound(err)
 }
@@ -335,18 +371,18 @@ func (r *sqlRepository) SaveChallenge(v Challenge) error {
 
 // DeleteChallenge removes the authentication challenge by its record ID.
 func (r *sqlRepository) DeleteChallenge(id string) error {
-	_, e := r.exec("DELETE FROM auth_challenges WHERE id="+r.dialect.Placeholder(1), id)
+	_, e := r.exec("DELETE FROM auth_challenges WHERE public_id="+r.dialect.Placeholder(1), id)
 	return e
 }
 
 // DeleteRecoveries removes all recovery codes owned by an account.
 func (r *sqlRepository) DeleteRecoveries(userID string) error {
-	_, e := r.exec("DELETE FROM auth_recovery_codes WHERE user_id="+r.dialect.Placeholder(1), userID)
+	_, e := r.exec("DELETE FROM auth_recovery_codes WHERE user_id=(SELECT id FROM auth_users WHERE public_id="+r.dialect.Placeholder(1)+")", userID)
 	return e
 }
 
 // DeleteChallenges removes all pending challenges owned by an account.
 func (r *sqlRepository) DeleteChallenges(userID string) error {
-	_, e := r.exec("DELETE FROM auth_challenges WHERE user_id="+r.dialect.Placeholder(1), userID)
+	_, e := r.exec("DELETE FROM auth_challenges WHERE user_id=(SELECT id FROM auth_users WHERE public_id="+r.dialect.Placeholder(1)+")", userID)
 	return e
 }

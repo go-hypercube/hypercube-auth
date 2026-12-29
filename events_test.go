@@ -22,7 +22,7 @@ func TestAuthEventsCommitBeforePublication(t *testing.T) {
 	sub, err := event.Subscribe[Event](bus.Client("observer"), event.ListenerOptions{Name: "auth"}, func(ctx context.Context, e Event) error {
 		if e.Name == "registered" {
 			var users int
-			if err := f.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM auth_users WHERE id = ?", e.UserID).Scan(&users); err != nil {
+			if err := f.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM auth_users WHERE public_id = ?", e.UserID).Scan(&users); err != nil {
 				return err
 			}
 			if users != 1 {

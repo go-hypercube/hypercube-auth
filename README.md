@@ -6,7 +6,7 @@ tokens, Google/Apple/OpenID Connect sign-in, and optional TOTP MFA.
 The plugin owns a minimal `auth_users` table: UUID, creation/update timestamps,
 and an optional disabled timestamp. Verified identifiers, passwords, external
 accounts, MFA factors, recovery codes, and grants live in separate tables.
-Profiles, permissions, and organization membership can reference the user UUID.
+Profiles and local membership tables reference the numeric user row ID and expose the public UUID at API boundaries.
 
 ## Install and configure
 
@@ -480,8 +480,8 @@ UTC and truncated to microseconds. MySQL connections must use
 hypercube:localtest@tcp(127.0.0.1:13306)/hypercube_test?parseTime=true&loc=UTC
 ```
 
-Account IDs and their references use PostgreSQL `UUID`, MySQL ASCII `CHAR(36)`,
-and SQLite `TEXT`. Opaque grant IDs and credential hashes remain case-sensitive
+Public account IDs use PostgreSQL `UUID`, MySQL ASCII `CHAR(36)`,
+and SQLite `TEXT` in `public_id`. Row identities and internal references use signed 64-bit integers. Opaque grant IDs and credential hashes remain case-sensitive
 strings. Auth datetime fields use `time.Time`, or `*time.Time` when optional;
 SQL NULL represents missing timestamps. JSON datetime fields are RFC3339 strings,
 with existing omission rules retained. Counters and `expires_in` remain integers.
@@ -540,3 +540,21 @@ credentials.
 
 Local CI compatibility: run `make ci-check` before pushing changes. See
 [local CI checks](docs/local-ci.md) for prerequisites, full tests, and logs.
+
+## SQL row identities during development
+
+Framework and bundled example tables use a database-generated signed 64-bit `id`
+primary key. PostgreSQL uses `BIGINT GENERATED ALWAYS AS IDENTITY`, MySQL uses
+`BIGINT AUTO_INCREMENT`, and SQLite uses `INTEGER PRIMARY KEY AUTOINCREMENT`.
+Public UUIDs and opaque record identifiers remain unique secondary identifiers
+(`public_id`); derived hashes use named lookup columns. Internal relationships
+use numeric foreign keys. Standalone authorization subjects and notification
+recipients remain external strings. Public Go fields, routes, and JSON IDs keep
+their existing meaning. Notification pagination still orders by public delivery ID.
+
+These initial schemas replace the development schemas; no backfill is provided.
+Before using them with an existing development database, deliberately reset or
+recreate that disposable database and reapply migrations and seeders. Back up any
+needed data first. Startup does not automatically erase or convert existing data.
+Generated IDs increase for successful sequential inserts, but need not be gapless
+or reflect transaction commit order. Upserts retain the existing numeric identity.

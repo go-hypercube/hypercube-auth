@@ -250,7 +250,7 @@ func TestAuthNotificationFlowMatrix(t *testing.T) {
 					require.NoError(t, f.s.DisableUser(f.ctx, principal.UserID))
 				}
 				if flow == "recovery-passwordless" {
-					_, err := f.db.Exec("DELETE FROM auth_passwords WHERE id=?", principal.UserID)
+					_, err := f.db.Exec("DELETE FROM auth_passwords WHERE user_id=(SELECT id FROM auth_users WHERE public_id=?)", principal.UserID)
 					require.NoError(t, err)
 				}
 				q := &capturedQueue{}
