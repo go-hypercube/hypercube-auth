@@ -52,7 +52,10 @@ func pkce(verifier string) string {
 }
 
 // BeginOAuth creates a bound OAuth challenge and returns the authorization URL.
-func (s *Service) BeginOAuth(ctx context.Context, provider string, options OAuthOptions) (OAuthStart, error) {
+func (s *Service) BeginOAuth(ctx context.Context, provider string, options OAuthOptions) (telemetryResult0 OAuthStart, telemetryResult1 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "BeginOAuth")
+	defer telemetryFinish(&telemetryResult1, nil)
+
 	adapter, ok := s.options.Providers[provider]
 	if !ok {
 		return OAuthStart{}, ErrDisabled
@@ -114,7 +117,10 @@ func (s *Service) BeginOAuth(ctx context.Context, provider string, options OAuth
 
 // CaptureOAuth receives cross-site provider callbacks without authenticating a
 // browser. Completion must subsequently prove browser binding or app PKCE.
-func (s *Service) CaptureOAuth(ctx context.Context, provider, state, code string) (string, error) {
+func (s *Service) CaptureOAuth(ctx context.Context, provider, state, code string) (telemetryResult0 string, telemetryResult1 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "CaptureOAuth")
+	defer telemetryFinish(&telemetryResult1, nil)
+
 	if _, ok := s.options.Providers[provider]; !ok {
 		return "", ErrDisabled
 	}
@@ -166,7 +172,10 @@ func (s *Service) CaptureOAuth(ctx context.Context, provider, state, code string
 }
 
 // CompleteOAuth consumes a captured callback after browser binding or mobile PKCE verification.
-func (s *Service) CompleteOAuth(ctx context.Context, token, browserBinding, mobileVerifier string) (Result, error) {
+func (s *Service) CompleteOAuth(ctx context.Context, token, browserBinding, mobileVerifier string) (telemetryResult0 Result, telemetryResult1 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "CompleteOAuth")
+	defer telemetryFinish(&telemetryResult1, nil)
+
 	var payload oauthPayload
 	// Claim the exchange exactly once before external I/O. A network failure
 	// requires a new authorization attempt; retrying must not replay a code.
@@ -234,7 +243,10 @@ type NativeChallenge struct {
 }
 
 // BeginNative starts an identity proof exchange for an allowed native client.
-func (s *Service) BeginNative(ctx context.Context, provider, clientID, ip string, linkTo *Principal) (NativeChallenge, error) {
+func (s *Service) BeginNative(ctx context.Context, provider, clientID, ip string, linkTo *Principal) (telemetryResult0 NativeChallenge, telemetryResult1 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "BeginNative")
+	defer telemetryFinish(&telemetryResult1, nil)
+
 	if !s.options.API {
 		return NativeChallenge{}, ErrDisabled
 	}
@@ -273,7 +285,10 @@ func (s *Service) BeginNative(ctx context.Context, provider, clientID, ip string
 }
 
 // CompleteNative verifies and consumes a native identity proof challenge.
-func (s *Service) CompleteNative(ctx context.Context, token, idToken, code string) (Result, error) {
+func (s *Service) CompleteNative(ctx context.Context, token, idToken, code string) (telemetryResult0 Result, telemetryResult1 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "CompleteNative")
+	defer telemetryFinish(&telemetryResult1, nil)
+
 	var payload nativePayload
 	e := s.mutate(ctx, func(r Repository) error {
 		c, e := s.readChallenge(r, token, "native")
@@ -383,7 +398,10 @@ func (s *Service) completeExternal(ctx context.Context, challenge, purpose, prov
 }
 
 // ExternalAccounts lists the external accounts owned by an authenticated principal.
-func (s *Service) ExternalAccounts(ctx context.Context, p Principal) ([]ExternalAccount, error) {
+func (s *Service) ExternalAccounts(ctx context.Context, p Principal) (telemetryResult0 []ExternalAccount, telemetryResult1 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "ExternalAccounts")
+	defer telemetryFinish(&telemetryResult1, nil)
+
 	var out []ExternalAccount
 	e := s.store.Transact(ctx, func(r Repository) error {
 		g, e := s.activeGrant(ctx, r, p.SessionID)
@@ -400,7 +418,10 @@ func (s *Service) ExternalAccounts(ctx context.Context, p Principal) ([]External
 }
 
 // Unlink removes an external account while preserving another enabled login method.
-func (s *Service) Unlink(ctx context.Context, p Principal, id string) error {
+func (s *Service) Unlink(ctx context.Context, p Principal, id string) (telemetryResult0 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "Unlink")
+	defer telemetryFinish(&telemetryResult0, nil)
+
 	err := s.mutate(ctx, func(r Repository) error {
 		g, e := s.recent(ctx, r, p)
 		if e != nil {

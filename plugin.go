@@ -77,6 +77,9 @@ func (p *Plugin) Register(ctx context.Context, a *plugin.App) (*plugin.Registrat
 		registration.Migrations = migrations
 	}
 	options := p.options
+	if options.Instrumentation == nil {
+		options.Instrumentation = a.Instrumentation()
+	}
 	if options.deliveryRequired() && options.Notifications == nil {
 		queue, ok := plugin.TryResolve[*notification.Service](*a)
 		if !ok || queue == nil {

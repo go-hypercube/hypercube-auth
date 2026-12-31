@@ -53,7 +53,10 @@ func (s *Service) verifyFactor(r Repository, f *Factor, code string, recovery bo
 }
 
 // CompleteMFA finishes a pending login after verifying its second factor.
-func (s *Service) CompleteMFA(ctx context.Context, token, code string, recovery bool) (Result, error) {
+func (s *Service) CompleteMFA(ctx context.Context, token, code string, recovery bool) (telemetryResult0 Result, telemetryResult1 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "CompleteMFA")
+	defer telemetryFinish(&telemetryResult1, nil)
+
 	var out Result
 	e := s.mutate(ctx, func(r Repository) error {
 		c, e := s.readChallenge(r, token, "mfa")
@@ -127,7 +130,10 @@ func (s *Service) enrollmentOwner(ctx context.Context, r Repository, p *Principa
 }
 
 // BeginMFAEnrollment starts TOTP enrollment for an authorized user or enrollment challenge.
-func (s *Service) BeginMFAEnrollment(ctx context.Context, p *Principal, token string) (Enrollment, error) {
+func (s *Service) BeginMFAEnrollment(ctx context.Context, p *Principal, token string) (telemetryResult0 Enrollment, telemetryResult1 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "BeginMFAEnrollment")
+	defer telemetryFinish(&telemetryResult1, nil)
+
 	if s.options.MFA == MFADisabled {
 		return Enrollment{}, ErrDisabled
 	}
@@ -189,7 +195,10 @@ type EnrollmentResult struct {
 }
 
 // ConfirmMFAEnrollment verifies the first TOTP and enables the enrolled factor.
-func (s *Service) ConfirmMFAEnrollment(ctx context.Context, p *Principal, token, code string) (EnrollmentResult, error) {
+func (s *Service) ConfirmMFAEnrollment(ctx context.Context, p *Principal, token, code string) (telemetryResult0 EnrollmentResult, telemetryResult1 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "ConfirmMFAEnrollment")
+	defer telemetryFinish(&telemetryResult1, nil)
+
 	if s.options.MFA == MFADisabled {
 		return EnrollmentResult{}, ErrDisabled
 	}
@@ -255,7 +264,10 @@ func (s *Service) ConfirmMFAEnrollment(ctx context.Context, p *Principal, token,
 }
 
 // RegenerateRecoveryCodes replaces recovery codes after checking recent authentication.
-func (s *Service) RegenerateRecoveryCodes(ctx context.Context, p Principal) ([]string, error) {
+func (s *Service) RegenerateRecoveryCodes(ctx context.Context, p Principal) (telemetryResult0 []string, telemetryResult1 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "RegenerateRecoveryCodes")
+	defer telemetryFinish(&telemetryResult1, nil)
+
 	var out []string
 	e := s.mutate(ctx, func(r Repository) error {
 		g, e := s.recent(ctx, r, p)
@@ -276,7 +288,10 @@ func (s *Service) RegenerateRecoveryCodes(ctx context.Context, p Principal) ([]s
 }
 
 // DisableMFA removes the factor when policy permits and authentication is recent.
-func (s *Service) DisableMFA(ctx context.Context, p Principal) error {
+func (s *Service) DisableMFA(ctx context.Context, p Principal) (telemetryResult0 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "DisableMFA")
+	defer telemetryFinish(&telemetryResult0, nil)
+
 	err := s.mutate(ctx, func(r Repository) error {
 		g, e := s.recent(ctx, r, p)
 		if e != nil {
@@ -304,7 +319,10 @@ func (s *Service) DisableMFA(ctx context.Context, p Principal) error {
 }
 
 // RequireVerified requires an active grant and a verified identifier of the requested kind.
-func (s *Service) RequireVerified(ctx context.Context, p Principal, kind IdentifierKind) error {
+func (s *Service) RequireVerified(ctx context.Context, p Principal, kind IdentifierKind) (telemetryResult0 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "RequireVerified")
+	defer telemetryFinish(&telemetryResult0, nil)
+
 	return s.store.Transact(ctx, func(r Repository) error {
 		g, e := s.activeGrant(ctx, r, p.SessionID)
 		if e != nil {

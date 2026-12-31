@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-hypercube/go-hypercube/observe"
+
 	"github.com/go-hypercube/go-hypercube/i18n"
 	notification "github.com/go-hypercube/hypercube-notification"
 
@@ -21,6 +23,8 @@ import (
 
 // Options configures first-party authentication; start with DefaultOptions.
 type Options struct {
+	// Instrumentation receives value-only operation telemetry; nil disables standalone observation.
+	Instrumentation observe.Instrumentation
 	// Translator configures standalone services; plugin services inherit the application translator.
 	Translator *i18n.Translator
 	// Sessions stores API data under authenticated grant IDs; the plugin defaults to app.Sessions().
