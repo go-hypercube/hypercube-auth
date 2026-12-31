@@ -71,6 +71,7 @@ func TestSQLIntegration(t *testing.T) {
 			}
 			store, e := NewSQLStore(db, test.dialect)
 			must(t, e)
+			t.Run("key rotation", func(t *testing.T) { exerciseKeyRotation(t, store) })
 			t.Run("repository", func(t *testing.T) { exerciseSQLRepository(t, store) })
 			t.Run("rate limiter", func(t *testing.T) { exerciseAuthSQLRateLimits(t, store) })
 			clock := &testClock{}

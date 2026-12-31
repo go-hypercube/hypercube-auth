@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-hypercube/go-hypercube/appkey"
+
 	"github.com/go-hypercube/go-hypercube/observe"
 
 	"github.com/go-hypercube/go-hypercube/i18n"
@@ -51,6 +53,10 @@ type Options struct {
 	IdentifierRateLimit ratelimiter.Policy
 	// MFAEnrollmentRateLimit bounds enrollment confirmation attempts per account.
 	MFAEnrollmentRateLimit ratelimiter.Policy
+	// EncryptionKeys encrypts retained state using the auth-encryption purpose.
+	EncryptionKeys appkey.Set
+	// ProofKeys authenticates challenge proofs using the auth-proof purpose.
+	ProofKeys appkey.Set
 	// Keys contains base64-decoded, random 32-byte keys. Keep old keys while their
 	// encrypted records remain live. ActiveKey selects the key used for new data.
 	Keys map[string][]byte
@@ -148,11 +154,14 @@ func (o Options) validate() error {
 	if o.AccessLifetime > o.RefreshLifetime || o.ChallengeAttempts < 1 || o.HashConcurrency < 1 {
 		return fmt.Errorf("%w: invalid limits", ErrInvalidInput)
 	}
-	if len(o.Keys[o.ActiveKey]) != 32 {
+	if !o.EncryptionKeys.Valid() && !o.ProofKeys.Valid() && len(o.Keys[o.ActiveKey]) != 32 {
 		return fmt.Errorf("%w: active 32-byte authentication key required", ErrInvalidInput)
 	}
+	if o.EncryptionKeys.Valid() != o.ProofKeys.Valid() {
+		return fmt.Errorf("%w: encryption and proof keys must be supplied together", ErrInvalidInput)
+	}
 	for id, key := range o.Keys {
-		if id == "" || len(id) > 32 || strings.ContainsAny(id, ".:") || len(key) != 32 {
+		if id == "" || len(id) > 64 || strings.ContainsAny(id, ".:") || len(key) != 32 {
 			return fmt.Errorf("%w: invalid keyring", ErrInvalidInput)
 		}
 	}

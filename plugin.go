@@ -112,7 +112,7 @@ func (p *Plugin) Register(ctx context.Context, a *plugin.App) (*plugin.Registrat
 	p.service = service
 	plugin.Bind[*Service](*a, service)
 	plugin.Bind[UserDirectory](*a, service)
-	registration.Cmds = []cmd.Command{&cleanupCommand{service}}
+	registration.Cmds = []cmd.Command{&cleanupCommand{service}, &reencryptCommand{service}}
 	return registration, nil
 }
 

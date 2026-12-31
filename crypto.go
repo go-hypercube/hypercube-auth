@@ -177,9 +177,9 @@ func externalID(provider, issuer, subject string) string {
 
 // proof authenticates a challenge value using the active key.
 func (s *Service) proof(value string) string {
-	mac := hmac.New(sha256.New, s.options.Keys[s.options.ActiveKey])
+	mac := hmac.New(sha256.New, s.keyForActive(false))
 	mac.Write([]byte(value))
-	return s.options.ActiveKey + ":" + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	return s.activeKeyID(false) + ":" + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
 // verifyProof checks a challenge proof against the configured key ring.
@@ -188,7 +188,7 @@ func (s *Service) verifyProof(value, proof string) bool {
 	if !ok {
 		return false
 	}
-	key, ok := s.options.Keys[id]
+	key, ok := s.keyByID(id, false)
 	if !ok {
 		return false
 	}
@@ -203,7 +203,7 @@ func (s *Service) verifyProof(value, proof string) bool {
 
 // encrypt encrypts confidential flow state with purpose binding.
 func (s *Service) encrypt(value, purpose string) (string, error) {
-	block, e := aes.NewCipher(s.options.Keys[s.options.ActiveKey])
+	block, e := aes.NewCipher(s.keyForActive(true))
 	if e != nil {
 		return "", e
 	}
@@ -216,7 +216,7 @@ func (s *Service) encrypt(value, purpose string) (string, error) {
 		return "", e
 	}
 	sealed := gcm.Seal(nonce, nonce, []byte(value), []byte(purpose))
-	return s.options.ActiveKey + "." + base64.RawURLEncoding.EncodeToString(sealed), nil
+	return s.activeKeyID(true) + "." + base64.RawURLEncoding.EncodeToString(sealed), nil
 }
 
 // decrypt decrypts flow state only under the matching purpose.
@@ -225,7 +225,7 @@ func (s *Service) decrypt(value, purpose string) (string, error) {
 	if !ok {
 		return "", ErrUnavailable
 	}
-	key, ok := s.options.Keys[id]
+	key, ok := s.keyByID(id, true)
 	if !ok {
 		return "", ErrUnavailable
 	}
@@ -249,4 +249,33 @@ func (s *Service) decrypt(value, purpose string) (string, error) {
 		return "", ErrUnavailable
 	}
 	return string(plain), nil
+}
+
+// activeKeyID selects the purpose-specific active key.
+func (s *Service) activeKeyID(encryption bool) string {
+	if encryption && s.options.EncryptionKeys.Valid() {
+		return s.options.EncryptionKeys.ActiveID()
+	}
+	if !encryption && s.options.ProofKeys.Valid() {
+		return s.options.ProofKeys.ActiveID()
+	}
+	return s.options.ActiveKey
+}
+
+// keyByID selects a retained key without trying unrelated keys.
+func (s *Service) keyByID(id string, encryption bool) ([]byte, bool) {
+	if encryption && s.options.EncryptionKeys.Valid() {
+		return s.options.EncryptionKeys.Key(id)
+	}
+	if !encryption && s.options.ProofKeys.Valid() {
+		return s.options.ProofKeys.Key(id)
+	}
+	k, ok := s.options.Keys[id]
+	return k, ok
+}
+
+// keyForActive retrieves the already validated active key.
+func (s *Service) keyForActive(encryption bool) []byte {
+	k, _ := s.keyByID(s.activeKeyID(encryption), encryption)
+	return k
 }
