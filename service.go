@@ -113,21 +113,32 @@ func (s *Service) mutate(ctx context.Context, fn func(Repository) error) error {
 }
 
 // User retrieves an account by its internal ID.
-func (s *Service) User(ctx context.Context, id string) (User, error) {
+func (s *Service) User(ctx context.Context, id string) (telemetryResult0 User, telemetryResult1 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "User")
+	defer telemetryFinish(&telemetryResult1, nil)
+
 	var out User
 	e := s.store.Transact(ctx, func(r Repository) error { var e error; out, e = r.GetUser(id); return e })
 	return out, e
 }
 
 // Identifiers lists identifiers belonging to an account.
-func (s *Service) Identifiers(ctx context.Context, id string) ([]Identifier, error) {
+func (s *Service) Identifiers(ctx context.Context, id string) (telemetryResult0 []Identifier, telemetryResult1 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "Identifiers")
+	defer telemetryFinish(&telemetryResult1, nil)
+
 	var out []Identifier
 	e := s.store.Transact(ctx, func(r Repository) error { var e error; out, e = r.Identifiers(id); return e })
 	return out, e
 }
 
 // Cleanup removes expired authentication records using the configured clock.
-func (s *Service) Cleanup(ctx context.Context) error { return s.store.Cleanup(ctx, s.now()) }
+func (s *Service) Cleanup(ctx context.Context) (telemetryResult0 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "Cleanup")
+	defer telemetryFinish(&telemetryResult0, nil)
+
+	return s.store.Cleanup(ctx, s.now())
+}
 
 // kindEnabled reports whether the identifier channel is configured.
 func (s *Service) kindEnabled(kind IdentifierKind) bool {
@@ -215,7 +226,11 @@ type identityPayload struct {
 }
 
 // BeginRegistration starts identifier verification for a new account.
-func (s *Service) BeginRegistration(ctx context.Context, kind IdentifierKind, value, ip string) (string, error) {
+func (s *Service) BeginRegistration(ctx context.Context, kind IdentifierKind, value, ip string) (telemetryResult0 string, telemetryResult1 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "BeginRegistration")
+
+	defer telemetryFinish(&telemetryResult1, nil)
+
 	if !s.options.Registration || !s.kindEnabled(kind) {
 		return "", ErrDisabled
 	}
@@ -262,7 +277,10 @@ func (s *Service) BeginRegistration(ctx context.Context, kind IdentifierKind, va
 }
 
 // CompleteRegistration consumes verified registration proof and begins authentication.
-func (s *Service) CompleteRegistration(ctx context.Context, token, code, password string, options LoginOptions) (Result, error) {
+func (s *Service) CompleteRegistration(ctx context.Context, token, code, password string, options LoginOptions) (telemetryResult0 Result, telemetryResult1 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "CompleteRegistration")
+	defer telemetryFinish(&telemetryResult1, nil)
+
 	if !s.options.Registration {
 		return Result{}, ErrDisabled
 	}
@@ -341,7 +359,10 @@ func resultUser(r Result) string {
 }
 
 // Login verifies credentials and starts the configured login or MFA flow.
-func (s *Service) Login(ctx context.Context, kind IdentifierKind, value, password string, options LoginOptions) (Result, error) {
+func (s *Service) Login(ctx context.Context, kind IdentifierKind, value, password string, options LoginOptions) (telemetryResult0 Result, telemetryResult1 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "Login")
+	defer telemetryFinish(&telemetryResult1, nil)
+
 	if !s.kindEnabled(kind) {
 		return Result{}, ErrDisabled
 	}
@@ -450,7 +471,11 @@ func (s *Service) Login(ctx context.Context, kind IdentifierKind, value, passwor
 }
 
 // BeginPasswordReset queues recovery proof without exposing account existence.
-func (s *Service) BeginPasswordReset(ctx context.Context, kind IdentifierKind, value, ip string) (string, error) {
+func (s *Service) BeginPasswordReset(ctx context.Context, kind IdentifierKind, value, ip string) (telemetryResult0 string, telemetryResult1 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "BeginPasswordReset")
+
+	defer telemetryFinish(&telemetryResult1, nil)
+
 	if !s.kindEnabled(kind) {
 		return "", ErrDisabled
 	}
@@ -505,7 +530,10 @@ func (s *Service) BeginPasswordReset(ctx context.Context, kind IdentifierKind, v
 }
 
 // ResetPassword consumes recovery proof, changes the password, and revokes existing grants.
-func (s *Service) ResetPassword(ctx context.Context, token, code, password string) error {
+func (s *Service) ResetPassword(ctx context.Context, token, code, password string) (telemetryResult0 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "ResetPassword")
+	defer telemetryFinish(&telemetryResult0, nil)
+
 	if !validPassword(password) {
 		return ErrInvalidInput
 	}

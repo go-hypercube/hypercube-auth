@@ -160,7 +160,10 @@ func (s *Service) activeGrant(ctx context.Context, r Repository, id string) (Gra
 }
 
 // AuthenticateSession validates an authoritative browser grant ID.
-func (s *Service) AuthenticateSession(ctx context.Context, id string) (Principal, error) {
+func (s *Service) AuthenticateSession(ctx context.Context, id string) (telemetryResult0 Principal, telemetryResult1 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "AuthenticateSession")
+	defer telemetryFinish(&telemetryResult1, nil)
+
 	var p Principal
 	e := s.store.Transact(ctx, func(r Repository) error {
 		g, e := s.activeGrant(ctx, r, id)
@@ -177,7 +180,10 @@ func (s *Service) AuthenticateSession(ctx context.Context, id string) (Principal
 }
 
 // AuthenticateToken validates an access credential and its authoritative API grant.
-func (s *Service) AuthenticateToken(ctx context.Context, value string) (Principal, error) {
+func (s *Service) AuthenticateToken(ctx context.Context, value string) (telemetryResult0 Principal, telemetryResult1 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "AuthenticateToken")
+	defer telemetryFinish(&telemetryResult1, nil)
+
 	if len(value) > 4096 || value == "" {
 		return Principal{}, ErrUnauthenticated
 	}
@@ -210,7 +216,11 @@ func (s *Service) AuthenticateToken(ctx context.Context, value string) (Principa
 }
 
 // Refresh rotates single-use refresh credentials and revokes a grant on replay.
-func (s *Service) Refresh(ctx context.Context, value string) (TokenPair, error) {
+func (s *Service) Refresh(ctx context.Context, value string) (telemetryResult0 TokenPair, telemetryResult1 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "Refresh")
+
+	defer telemetryFinish(&telemetryResult1, nil)
+
 	if !s.options.API {
 		return TokenPair{}, ErrDisabled
 	}
@@ -254,7 +264,10 @@ func (s *Service) Refresh(ctx context.Context, value string) (TokenPair, error) 
 }
 
 // Sessions lists grants belonging to the authenticated account.
-func (s *Service) Sessions(ctx context.Context, p Principal) ([]Grant, error) {
+func (s *Service) Sessions(ctx context.Context, p Principal) (telemetryResult0 []Grant, telemetryResult1 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "Sessions")
+	defer telemetryFinish(&telemetryResult1, nil)
+
 	var out []Grant
 	e := s.store.Transact(ctx, func(r Repository) error {
 		g, e := s.activeGrant(ctx, r, p.SessionID)
@@ -280,12 +293,19 @@ func (s *Service) Sessions(ctx context.Context, p Principal) ([]Grant, error) {
 }
 
 // Logout revokes the principal's current grant.
-func (s *Service) Logout(ctx context.Context, p Principal) error {
+func (s *Service) Logout(ctx context.Context, p Principal) (telemetryResult0 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "Logout")
+
+	defer telemetryFinish(&telemetryResult0, nil)
+
 	return s.RevokeSession(ctx, p, p.SessionID)
 }
 
 // RevokeSession revokes a selected grant owned by the authenticated account.
-func (s *Service) RevokeSession(ctx context.Context, p Principal, id string) error {
+func (s *Service) RevokeSession(ctx context.Context, p Principal, id string) (telemetryResult0 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "RevokeSession")
+	defer telemetryFinish(&telemetryResult0, nil)
+
 	err := s.mutate(ctx, func(r Repository) error {
 		current, e := s.activeGrant(ctx, r, p.SessionID)
 		if e != nil {
@@ -331,7 +351,10 @@ func (s *Service) revokeAll(r Repository, userID string) error {
 }
 
 // LogoutEverywhere revokes all grants belonging to the authenticated account.
-func (s *Service) LogoutEverywhere(ctx context.Context, p Principal) error {
+func (s *Service) LogoutEverywhere(ctx context.Context, p Principal) (telemetryResult0 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "LogoutEverywhere")
+	defer telemetryFinish(&telemetryResult0, nil)
+
 	err := s.mutate(ctx, func(r Repository) error {
 		g, e := s.activeGrant(ctx, r, p.SessionID)
 		if e != nil {
@@ -350,7 +373,10 @@ func (s *Service) LogoutEverywhere(ctx context.Context, p Principal) error {
 
 // DisableUser is a trusted service operation. Applications must authorize the
 // caller; the plugin intentionally exposes no public administrative route.
-func (s *Service) DisableUser(ctx context.Context, id string) error {
+func (s *Service) DisableUser(ctx context.Context, id string) (telemetryResult0 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "DisableUser")
+	defer telemetryFinish(&telemetryResult0, nil)
+
 	e := s.mutate(ctx, func(r Repository) error {
 		u, e := r.GetUser(id)
 		if e != nil {
@@ -393,12 +419,18 @@ func (s *Service) recent(ctx context.Context, r Repository, p Principal) (Grant,
 }
 
 // CheckRecent checks whether the principal's active grant authenticated recently.
-func (s *Service) CheckRecent(ctx context.Context, p Principal) error {
+func (s *Service) CheckRecent(ctx context.Context, p Principal) (telemetryResult0 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "CheckRecent")
+	defer telemetryFinish(&telemetryResult0, nil)
+
 	return s.store.Transact(ctx, func(r Repository) error { _, e := s.recent(ctx, r, p); return e })
 }
 
 // ConfirmPassword reauthenticates a grant using its password and any required second factor.
-func (s *Service) ConfirmPassword(ctx context.Context, p Principal, password, code string) (Principal, error) {
+func (s *Service) ConfirmPassword(ctx context.Context, p Principal, password, code string) (telemetryResult0 Principal, telemetryResult1 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "ConfirmPassword")
+	defer telemetryFinish(&telemetryResult1, nil)
+
 	var credential Password
 	var credentialErr error
 	e := s.mutate(ctx, func(r Repository) error {
@@ -466,7 +498,10 @@ func (s *Service) ConfirmPassword(ctx context.Context, p Principal, password, co
 }
 
 // ChangePassword updates a password after recent authentication.
-func (s *Service) ChangePassword(ctx context.Context, p Principal, password string) error {
+func (s *Service) ChangePassword(ctx context.Context, p Principal, password string) (telemetryResult0 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "ChangePassword")
+	defer telemetryFinish(&telemetryResult0, nil)
+
 	if !validPassword(password) {
 		return ErrInvalidInput
 	}
@@ -501,7 +536,10 @@ func (s *Service) ChangePassword(ctx context.Context, p Principal, password stri
 }
 
 // BeginIdentifierChange starts proof for adding or replacing a login identifier.
-func (s *Service) BeginIdentifierChange(ctx context.Context, p Principal, kind IdentifierKind, value, oldID string) (string, error) {
+func (s *Service) BeginIdentifierChange(ctx context.Context, p Principal, kind IdentifierKind, value, oldID string) (telemetryResult0 string, telemetryResult1 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "BeginIdentifierChange")
+	defer telemetryFinish(&telemetryResult1, nil)
+
 	if !s.kindEnabled(kind) {
 		return "", ErrDisabled
 	}
@@ -558,7 +596,10 @@ func (s *Service) BeginIdentifierChange(ctx context.Context, p Principal, kind I
 }
 
 // CompleteIdentifierChange consumes verification proof and applies the identifier change.
-func (s *Service) CompleteIdentifierChange(ctx context.Context, p Principal, token, code string) error {
+func (s *Service) CompleteIdentifierChange(ctx context.Context, p Principal, token, code string) (telemetryResult0 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "CompleteIdentifierChange")
+	defer telemetryFinish(&telemetryResult0, nil)
+
 	err := s.mutate(ctx, func(r Repository) error {
 		g, e := s.recent(ctx, r, p)
 		if e != nil {
@@ -610,7 +651,10 @@ func (s *Service) CompleteIdentifierChange(ctx context.Context, p Principal, tok
 }
 
 // RemoveIdentifier removes an owned identifier while preserving another enabled login method.
-func (s *Service) RemoveIdentifier(ctx context.Context, p Principal, id string) error {
+func (s *Service) RemoveIdentifier(ctx context.Context, p Principal, id string) (telemetryResult0 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "RemoveIdentifier")
+	defer telemetryFinish(&telemetryResult0, nil)
+
 	err := s.mutate(ctx, func(r Repository) error {
 		g, e := s.recent(ctx, r, p)
 		if e != nil {
@@ -672,7 +716,10 @@ func (s *Service) hasOtherLogin(r Repository, userID, excludedIdentifier, exclud
 
 // SessionData opens data only after rechecking the principal's active grant.
 // The stable grant ID preserves values across access-token refreshes.
-func (s *Service) SessionData(ctx context.Context, p Principal) (*session.Session, error) {
+func (s *Service) SessionData(ctx context.Context, p Principal) (telemetryResult0 *session.Session, telemetryResult1 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "SessionData")
+	defer telemetryFinish(&telemetryResult1, nil)
+
 	if err := s.options.Sessions.Validate(); err != nil {
 		return nil, errors.Join(ErrUnavailable, err)
 	}
