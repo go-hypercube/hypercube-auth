@@ -31,8 +31,18 @@ example also handles phone delivery when enabled:
 
 ```go
 options := auth.DefaultOptions()
-options.ActiveKey = "primary"
-options.Keys = persistentKeys
+masters, err := config.AppKeys(applicationConfig) // Persistent APP_KEY and APP_PREVIOUS_KEYS.
+if err != nil {
+    return err
+}
+options.EncryptionKeys, err = masters.Derive("auth-encryption")
+if err != nil {
+    return err
+}
+options.ProofKeys, err = masters.Derive("auth-proof")
+if err != nil {
+    return err
+}
 options.UI = true
 options.LoginRedirect = "/auth/account"
 var limiters []*sqllimit.Limiter
@@ -89,11 +99,13 @@ Default SQL storage supports PostgreSQL, MySQL/InnoDB, and SQLite. Enable SQLite
 foreign keys and use WAL, a busy timeout, and `_txlock=immediate` with the
 `mattn/go-sqlite3` driver.
 
-Copy `examples/auth/.env.example` to `.env`, configure SMTP, and generate **separate** random
-32-byte keys for `APP_KEY`, `AUTH_KEYS`, and `JOB_PAYLOAD_KEYS` using
-`openssl rand -base64 32`. `AUTH_KEYS` uses `id:base64` entries;
-`JOB_PAYLOAD_KEYS` is a JSON object mapping key IDs to base64 values.
-These variables are conventions of the example; shared services do not read them.
+Copy `examples/auth/.env.example` to `.env`, configure SMTP, and generate a persistent
+32-byte `APP_KEY` with `openssl rand -base64 32`. `APP_PREVIOUS_KEYS` is a JSON array
+of previous base64 masters, initially `[]`. The example derives separate
+`auth-encryption`, `auth-proof`, `csrf`, and `job-payload` keys from these masters.
+It requires no additional auth or job-payload secret settings. Never generate a
+replacement master during startup. The example maps configuration into typed
+options; auth services do not read environment settings.
 Then run the included SQLite example:
 
 ```sh
@@ -161,10 +173,52 @@ method, and authentication/MFA timestamps.
 | `notification.Options.Timeout` | 10s (shared notification setting) |
 | `WebPrefix` / `APIPrefix` | `/auth` / `/api/auth` |
 
-The active keyring entry is selected by `ActiveKey`. `Keys` maps IDs to raw 32-byte keys. Keep prior keys while TOTP factors or
-temporary encrypted proofs still use them. Removing an old key without migrating
-its records makes those proofs unavailable; the plugin does not silently remove
-MFA. The keyring is separate from Hypercube's CSRF key.
+Supply `EncryptionKeys` and `ProofKeys` together, derived with the distinct purposes
+shown above. New ciphertext and proofs use the active master; retained masters
+allow previous data to be read. Explicit raw `Keys` and `ActiveKey` remain supported
+when purpose-derived sets are omitted. Keep those raw keys while their records
+remain retained; changing configuration does not convert existing records.
+
+## Rotate retained authentication keys
+
+First distribute the new master in `APP_PREVIOUS_KEYS` to every instance while
+keeping the current `APP_KEY` active. Once every reader knows the prepared key,
+promote it to `APP_KEY` and retain the old master in `APP_PREVIOUS_KEYS`. Keep a
+secure backup of every required master. Run explicit
+maintenance after application Setup; migration and application Boot are not
+required by the maintenance command:
+
+```sh
+hypercube command run reencrypt-keys --namespace auth -- --dry-run --batch-size 100 --timeout 2m
+hypercube command run reencrypt-keys --namespace auth -- --batch-size 100 --timeout 2m
+```
+
+The equivalent API is `service.ReencryptKeys(ctx, auth.ReencryptOptions{DryRun:
+true, BatchSize: 100, Timeout: 2 * time.Minute})`. Defaults are 100 records per
+transaction and an overall two-minute timeout; the maximum batch size is 1000.
+The optional `KeyRotationStore` capability is implemented by `SQLStore` for
+PostgreSQL, MySQL/InnoDB, and SQLite. Custom stores without it return
+`ErrUnavailable`; custom implementations must honor cancellation and the
+transactional contract documented on the interface.
+
+Maintenance re-encrypts TOTP secrets and live OAuth verifier/code ciphertext.
+It locks rows and conditionally updates only ciphertext columns, preserving
+factor state and challenge attempt counters. It visits records up to a captured
+numeric ID per table, so new inserts cannot make a run unbounded. Each batch is
+atomic; earlier batches remain committed if a later batch fails or the deadline
+expires. Rerun safely until `Updated` is zero. `Scanned` and `Updated` describe
+completed batches; `WouldUpdate` reports dry-run candidates. Reports and errors
+exclude identifiers, secrets, ciphertext and collaborator error text.
+
+`PreviousProofs` counts live challenge hashes that still depend on an inactive
+proof key. HMAC proofs cannot be re-encrypted: retain previous masters until
+these challenges expire or are consumed. A dry run still authenticates existing
+ciphertext and fails if a required key is missing or ciphertext is corrupt.
+Do not remove prior masters until ciphertext migration succeeds, live proofs no
+longer need them, and other application consumers (including queued jobs and
+CSRF cookies) have completed their own retention/rotation requirements. Removing
+a required master makes retained data unavailable; auth never silently removes
+MFA or resets application data.
 
 Email is trimmed and lowercased; provider-specific aliases are not stripped.
 Phones must use international `+countrycode...` notation. Passwords contain
@@ -356,7 +410,8 @@ plugin exposes `DisableUser` to immediately deny access while that work runs.
   protector through `app.Options.JobPayloadEncryption`. Notification jobs require
   encryption even when `payload.Options.RequireAll` is false.
   `notification.Options.Timeout` bounds preparation and dispatch; mail and SMS
-  `Options.Timeout` bound their transports. Auth's record/proof keyring stays separate.
+  `Options.Timeout` bound their transports. Derive the protector with `job-payload`;
+  auth records and proofs use their own purposes from the same master keyring.
 - `MailTemplate func(Message) (subject, body string)` and
   `SMSTemplate func(Message) string` customize content only. Mail is plain text;
   recipients, channel selection, expiry, and queue policy remain auth-owned.
@@ -456,8 +511,10 @@ Auth middleware attaches data itself; `web.BearerSessions` is for credentials
 issued directly by the general session provider and is not needed on auth routes.
 
 Set `auth.Options.AccessTokens` to a `session.TokenStrategy` to select a custom
-access token format. `session.NewJWTTokens(secret, issuer, audience)` provides
-HS256 JWTs; use a separate random secret of at least 32 bytes. JWT access tokens
+access token format. Derive `session-jwt` from the application master keyring and
+pass it to `session.NewJWTKeyTokens(keys, issuer, audience)` for HS256 JWTs with
+retained-key verification. Standalone integrations may inject a raw secret through
+`session.NewJWTTokens`. JWT access tokens
 still have hashed records in the auth database and require an active grant.
 Refresh tokens remain opaque, single-use credentials with transactional replay
 detection. Password reset, OAuth challenges and MFA codes retain their existing

@@ -84,7 +84,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: go-hypercube/go-hypercube
-          ref: 330120d09b00101417adf762725944ead25f10aa
+          ref: v0.3.0
           path: go-hypercube
       - name: Checkout hypercube-ratelimiter-memory
         uses: actions/checkout@v7
@@ -199,7 +199,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: go-hypercube/go-hypercube
-          ref: 330120d09b00101417adf762725944ead25f10aa
+          ref: v0.3.0
           path: go-hypercube
       - name: Checkout hypercube-ratelimiter-memory
         uses: actions/checkout@v7
